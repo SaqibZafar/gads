@@ -1,0 +1,542 @@
+#![windows_subsystem = "windows"]
+mod data;
+mod gfx;
+mod prayer;
+mod sys;
+mod ui;
+use data::Data;
+use gfx::Gfx;
+use std::collections::HashMap;
+use std::time::Instant;
+use sys::{Cfg, Look, Mode};
+use ui::{Act, HEAD, WIDTH};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::SystemInformation::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const WM_BAR: u32 = WM_APP + 1;
+const WM_TRAY: u32 = WM_APP + 2;
+const WM_IP: u32 = WM_APP + 3;
+const KEEP: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
+
+pub struct App {
+    hwnd: HWND, pub cfg: Cfg, pub d: Data, pub g: Gfx,
+    pub zones: Vec<(f32, f32, f32, f32, Act)>, pub hover: Option<Act>, pub mouse: (f32, f32),
+    pub settings: bool, pub scroll: f32, pub page_scroll: f32, pub page_max: f32, pub list: (f32, f32),
+    pub confirm: Option<String>, pub note: Option<(String, Instant)>, pub names: HashMap<String, (String, Option<ID2D1Bitmap>)>,
+    pub public_ip: Option<String>, pub ip_busy: bool, pub auto: bool, pub snap: bool,
+    pub now: f64, pub date: (i32, i32, i32), pub date_text: String, pub prayers: [f64; 6], pub fajr_next: f64, fake: Option<f64>, last_min: i64,
+    bar: bool, covered: bool, snap_to: Option<(i32, bool)>, gen: u32, taskbar_msg: u32, warned: Vec<char>, tracking: bool,
+    pub cards: Vec<(f32, f32)>, pub ink2: u32, pub dim: u32, shape: Option<Vec<(i32, i32)>>,
+}
+
+fn monitors() -> Vec<RECT> {
+    unsafe extern "system" fn cb(_: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> BOOL { (*(l.0 as *mut Vec<RECT>)).push(*r); TRUE }
+    let mut v: Vec<RECT> = vec![];
+    unsafe { let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut v as *mut _ as isize)); }
+    v.sort_by_key(|r| (r.left, r.top));
+    v
+}
+fn scale_at(r: &RECT) -> f32 {
+    unsafe {
+        let m = MonitorFromPoint(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }, MONITOR_DEFAULTTONEAREST);
+        let (mut x, mut y) = (96, 96);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+        x as f32 / 96.0
+    }
+}
+
+impl App {
+    fn new() -> Result<Self> {
+        let cfg = Cfg::load();
+        let mut d = Data::new(cfg.show[3]);
+        d.by_mem = cfg.by_mem;
+        let mut a = App {
+            hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0),
+            confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(),
+            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, cfg,
+        };
+        a.clock();
+        Ok(a)
+    }
+    fn monitor_index(&self, n: usize) -> usize {
+        if self.cfg.monitor < 0 || self.cfg.monitor as usize >= n { if self.cfg.right { n.saturating_sub(1) } else { 0 } } else { self.cfg.monitor as usize }
+    }
+    pub fn monitor_name(&self) -> String {
+        let n = monitors().len();
+        let i = self.monitor_index(n);
+        if n <= 1 { "Only screen".into() } else if i == 0 { "Left screen".into() } else if i == n - 1 { "Right screen".into() } else { format!("Screen {} of {n}", i + 1) }
+    }
+    fn clock(&mut self) {
+        let (l, u) = unsafe { (GetLocalTime(), GetSystemTime()) };
+        let day = |s: &SYSTEMTIME| prayer::julian(s.wYear as i32, s.wMonth as i32, s.wDay as i32) * 1440.0 + s.wHour as f64 * 60.0 + s.wMinute as f64;
+        let tz = (day(&l) - day(&u)).round();
+        self.now = self.fake.unwrap_or(l.wHour as f64 * 60.0 + l.wMinute as f64 + l.wSecond as f64 / 60.0);
+        self.date = (l.wYear as i32, l.wMonth as i32, l.wDay as i32);
+        const D: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        self.date_text = format!("{} {} {}", D[l.wDayOfWeek as usize % 7], l.wDay, M[(l.wMonth as usize).clamp(1, 12) - 1]);
+        let c = prayer::CITIES[self.cfg.city];
+        let (y, m, dd) = self.date;
+        self.prayers = prayer::times((y, m, dd), c.1, c.2, tz, self.cfg.method, self.cfg.hanafi);
+        self.fajr_next = prayer::times((y, m, dd + 1), c.1, c.2, tz, self.cfg.method, self.cfg.hanafi)[0];
+    }
+    fn alerts(&mut self) {
+        let m = self.now as i64;
+        if m == self.last_min { return; }
+        let first = self.last_min < 0;
+        self.last_min = m;
+        if first { return; }
+        if self.cfg.azan && self.cfg.show[0] {
+            for i in [0, 2, 3, 4, 5] {
+                let (n, p) = (prayer::NAMES[i], self.prayers[i] as i64);
+                let t = prayer::clock(p as f64);
+                if m == p - 5 { self.balloon(&format!("{n} in 5 minutes"), &format!("Azan is at {t}.")); }
+                else if m == p { self.balloon(&format!("Time for {n}"), &format!("Azan, {t}.")); }
+            }
+        }
+        if self.cfg.low {
+            for i in 0..self.d.drives.len() {
+                let d = &self.d.drives[i];
+                if d.total > 0 && (d.free as f64) < d.total as f64 * 0.10 && !self.warned.contains(&d.letter) {
+                    let (l, f) = (d.letter, ui::bytes(d.free));
+                    self.warned.push(l);
+                    self.balloon(&format!("Drive {l}: is nearly full"), &format!("{f} left."));
+                }
+            }
+        }
+    }
+    fn tray(&self) -> NOTIFYICONDATAW { NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: 1, ..Default::default() } }
+    fn add_tray(&self) {
+        let mut n = self.tray();
+        n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        n.uCallbackMessage = WM_TRAY;
+        copy(&mut n.szTip, "Gads");
+        unsafe {
+            let h = GetModuleHandleW(None).unwrap_or_default();
+            n.hIcon = LoadIconW(Some(h.into()), PCWSTR(1 as _)).unwrap_or_default();
+            let _ = Shell_NotifyIconW(NIM_ADD, &n);
+        }
+    }
+    fn balloon(&self, title: &str, text: &str) {
+        let mut n = self.tray();
+        n.uFlags = NIF_INFO;
+        copy(&mut n.szInfoTitle, title);
+        copy(&mut n.szInfo, text);
+        n.dwInfoFlags = NIIF_USER;
+        unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &n); }
+    }
+
+    // ---- window ----
+    fn appbar(&self) -> APPBARDATA { APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_BAR, ..Default::default() } }
+    fn release_edge(&mut self) {
+        if self.bar { self.bar = false; unsafe { SHAppBarMessage(ABM_REMOVE, &mut self.appbar()); } }
+    }
+    /// Puts the window where the current mode wants it. Pinned mode reserves the edge the same way the taskbar does.
+    fn place(&mut self) {
+        let ms = monitors();
+        if ms.is_empty() { return; }
+        let m = ms[self.monitor_index(ms.len())];
+        let s = scale_at(&m);
+        let w = (WIDTH * s).round() as i32;
+        unsafe {
+            match self.cfg.mode {
+                Mode::Pinned => {
+                    SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, 0);
+                    let mut b = self.appbar();
+                    if !self.bar { SHAppBarMessage(ABM_NEW, &mut b); self.bar = true; }
+                    b.uEdge = if self.cfg.right { ABE_RIGHT } else { ABE_LEFT };
+                    b.rc = m;
+                    if self.cfg.right { b.rc.left = m.right - w } else { b.rc.right = m.left + w }
+                    SHAppBarMessage(ABM_QUERYPOS, &mut b);
+                    if self.cfg.right { b.rc.left = b.rc.right - w } else { b.rc.right = b.rc.left + w }
+                    SHAppBarMessage(ABM_SETPOS, &mut b);
+                    let r = b.rc;
+                    let _ = SetWindowPos(self.hwnd, Some(if self.covered { HWND_BOTTOM } else { HWND_TOPMOST }), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+                Mode::Desktop => {
+                    self.release_edge();
+                    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                    let _ = GetMonitorInfoW(MonitorFromRect(&m, MONITOR_DEFAULTTONEAREST), &mut i);
+                    let k = i.rcWork;
+                    // Owned by the desktop, so Win+D leaves it visible.
+                    if let Ok(p) = FindWindowW(w!("Progman"), None) { SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, p.0 as isize); }
+                    let _ = SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, KEEP);
+                    let _ = SetWindowPos(self.hwnd, Some(HWND_BOTTOM), if self.cfg.right { k.right - w } else { k.left }, k.top, w, k.bottom - k.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+                Mode::Window => {
+                    self.release_edge();
+                    SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, 0);
+                    let h = (self.cfg.h as f32 * s) as i32;
+                    let on = ms.iter().any(|r| self.cfg.x.saturating_add(w) > r.left && self.cfg.x < r.right && self.cfg.y >= r.top && self.cfg.y < r.bottom - 40);
+                    if !on { self.cfg.x = if self.cfg.right { m.right - w - 60 } else { m.left + 60 }; self.cfg.y = m.top + 80; }
+                    let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.cfg.x, self.cfg.y, w, h.min(m.bottom - m.top - 60), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            }
+        }
+        self.backdrop();
+        self.draw();
+    }
+    /// Frosted glass is blurred live by the Windows compositor, so it costs this program nothing per frame.
+    fn backdrop(&mut self) {
+        #[repr(C)] struct Accent { state: u32, flags: u32, color: u32, anim: u32 }
+        #[repr(C)] struct Attr { id: u32, data: *mut Accent, size: usize }
+        unsafe {
+            let round = if self.cfg.mode == Mode::Window { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+            let _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
+            let Ok(u) = GetModuleHandleW(w!("user32.dll")) else { return };
+            let Some(f) = GetProcAddress(u, s!("SetWindowCompositionAttribute")) else { return };
+            let f: unsafe extern "system" fn(HWND, *mut Attr) -> BOOL = std::mem::transmute(f);
+            let on = self.cfg.look == Look::Frosted;
+            let mut a = Accent { state: if on { 4 } else { 0 }, flags: 0, color: 0x01000000, anim: 0 };
+            let _ = f(self.hwnd, &mut Attr { id: 19, data: &mut a, size: size_of::<Accent>() });
+        }
+    }
+    /// On the desktop only the cards are glass, so the window is cut to their shape.
+    fn cut(&mut self, s: f32) {
+        let want = (self.cfg.mode == Mode::Desktop && self.cfg.look == Look::Frosted).then(|| self.cards.iter().map(|c| ((c.0 * s).round() as i32, (c.1 * s).round() as i32)).collect::<Vec<_>>());
+        if want == self.shape { return; }
+        unsafe {
+            if let Some(v) = &want {
+                let all = CreateRectRgn(0, 0, 0, 0);
+                let (l, r, d) = ((8.0 * s).round() as i32, ((WIDTH - 8.0) * s).round() as i32, (20.0 * s) as i32);
+                for (y, h) in v { let c = CreateRoundRectRgn(l, *y, r + 1, y + h + 1, d, d); CombineRgn(Some(all), Some(all), Some(c), RGN_OR); let _ = DeleteObject(c.into()); }
+                SetWindowRgn(self.hwnd, Some(all), false);
+            } else { SetWindowRgn(self.hwnd, None, false); }
+        }
+        self.shape = want;
+    }
+    fn render(&mut self, w: i32, h: i32, s: f32) {
+        if self.g.begin(w, h, s).is_err() { return; }
+        self.paint(h as f32 / s);
+        self.g.end();
+        if self.g.gen != self.gen { self.gen = self.g.gen; self.names.clear(); }
+    }
+    fn draw(&mut self) {
+        unsafe {
+            let mut r = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut r);
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            if w <= 0 || h <= 0 { return; }
+            self.render(w, h, w as f32 / WIDTH);
+            self.cut(w as f32 / WIDTH);
+            let b = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let _ = UpdateLayeredWindow(self.hwnd, None, None, Some(&SIZE { cx: w, cy: h }), Some(self.g.dc), Some(&POINT::default()), COLORREF(0), Some(&b), ULW_ALPHA);
+        }
+    }
+    fn tick(&mut self) {
+        self.clock();
+        self.alerts();
+        if self.note.as_ref().is_some_and(|n| n.1.elapsed().as_secs() >= 5) { self.note = None; }
+        if self.covered { return; } // a full-screen app is on top: no sampling, no drawing
+        let hold = self.over_list() || self.confirm.is_some();
+        self.d.tick(hold, self.cfg.show[4]);
+        self.draw();
+    }
+    fn over_list(&self) -> bool { !self.settings && self.cfg.show[4] && self.mouse.0 >= 0.0 && self.mouse.1 >= self.list.0 && self.mouse.1 < self.list.0 + self.list.1 }
+    fn hit(&self, x: f32, y: f32) -> Option<Act> { self.zones.iter().rev().find(|z| x >= z.0 && x < z.0 + z.2 && y >= z.1 && y < z.1 + z.3).map(|z| z.4.clone()) }
+    fn set_mode(&mut self, m: Mode) {
+        if m == Mode::Window && self.cfg.mode != m {
+            let mut r = RECT::default();
+            unsafe { let _ = GetWindowRect(self.hwnd, &mut r); }
+            let w = r.right - r.left;
+            self.cfg.x = if self.cfg.right { r.left - w / 4 } else { r.left + w / 4 };
+            self.cfg.y = r.top + 80;
+        }
+        self.cfg.mode = m;
+        self.covered = false;
+        self.cfg.save();
+        self.place();
+    }
+    fn act(&mut self, a: Act) {
+        let mut place = false;
+        match a {
+            Act::Menu => return self.menu(),
+            Act::Settings => { self.settings = !self.settings; self.page_scroll = 0.0; self.auto = sys::autostart(); }
+            Act::Sort(m) => { self.d.by_mem = m; self.cfg.by_mem = m; self.d.sort(); self.scroll = 0.0; }
+            Act::Ask(n) => self.confirm = Some(n),
+            Act::Cancel => self.confirm = None,
+            Act::Kill(n) => {
+                self.confirm = None;
+                if let Err(e) = self.d.end(&n) { self.note = Some((format!("{} not ended. {e}.", n.trim_end_matches(".exe")), Instant::now())); }
+                unsafe { Sleep(120); }
+                self.d.read_procs(true);
+            }
+            Act::PublicIp => if !self.ip_busy && self.public_ip.take().is_none() {
+                self.ip_busy = true;
+                let h = self.hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    let s = Box::new(sys::public_ip());
+                    unsafe { let _ = PostMessageW(Some(HWND(h as _)), WM_IP, WPARAM(0), LPARAM(Box::into_raw(s) as isize)); }
+                });
+            },
+            Act::Mode(m) => return self.set_mode(m),
+            Act::Look(l) => { self.cfg.look = l; self.backdrop(); }
+            Act::Tint(t) => self.cfg.tint = t,
+            Act::Edge(r) => { self.cfg.right = r; place = true; }
+            Act::Monitor => { let n = monitors().len(); self.cfg.monitor = ((self.monitor_index(n) + 1) % n.max(1)) as i32; self.cfg.x = i32::MIN; place = true; }
+            Act::Section(i) => {
+                self.cfg.show[i] = !self.cfg.show[i];
+                if i == 3 && self.cfg.show[3] && self.d.gpu.is_none() { self.d.gpu = data::init_gpu(); }
+            }
+            Act::City | Act::Method => { self.choose(a == Act::City); self.clock(); }
+            Act::Hanafi(h) => { self.cfg.hanafi = h; self.clock(); }
+            Act::Hijri(n) => self.cfg.hijri = (self.cfg.hijri + n).clamp(-2, 2),
+            Act::Azan => self.cfg.azan = !self.cfg.azan,
+            Act::Low => self.cfg.low = !self.cfg.low,
+            Act::Auto => { sys::set_autostart(!self.auto); self.auto = sys::autostart(); }
+            Act::Install => match sys::install() {
+                Ok(p) => {
+                    self.cfg.save();
+                    unsafe { let _ = DestroyWindow(self.hwnd); }
+                    let _ = std::process::Command::new(p).arg("--wait").spawn();
+                    return;
+                }
+                Err(e) => unsafe { MessageBoxW(Some(self.hwnd), &HSTRING::from(e), w!("Gads"), MB_ICONWARNING); },
+            },
+            Act::Uninstall => unsafe {
+                if MessageBoxW(Some(self.hwnd), w!("Remove Gads and its settings from this PC?"), w!("Uninstall Gads"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    let _ = DestroyWindow(self.hwnd);
+                    sys::uninstall();
+                    return;
+                }
+            },
+            Act::Quit => { unsafe { let _ = DestroyWindow(self.hwnd); } return; }
+        }
+        self.cfg.save();
+        if place { self.place() } else { self.draw() }
+    }
+    fn popup(&self, items: &[(String, bool)]) -> usize {
+        unsafe {
+            let Ok(m) = CreatePopupMenu() else { return 0 };
+            for (i, (s, on)) in items.iter().enumerate() {
+                if s.is_empty() { let _ = AppendMenuW(m, MF_SEPARATOR, 0, None); }
+                else { let _ = AppendMenuW(m, if *on { MF_CHECKED } else { MF_STRING }, i + 1, &HSTRING::from(s.as_str())); }
+            }
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = SetForegroundWindow(self.hwnd);
+            let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, None, self.hwnd, None);
+            let _ = DestroyMenu(m);
+            r.0 as usize
+        }
+    }
+    fn choose(&mut self, city: bool) {
+        let v: Vec<_> = if city { prayer::CITIES.iter().enumerate().map(|(i, c)| (c.0.to_string(), i == self.cfg.city)).collect() }
+            else { prayer::METHODS.iter().enumerate().map(|(i, c)| (c.0.to_string(), i == self.cfg.method)).collect() };
+        let r = self.popup(&v);
+        if r > 0 { if city { self.cfg.city = r - 1 } else { self.cfg.method = r - 1 } }
+    }
+    fn menu(&mut self) {
+        let m = self.cfg.mode;
+        match self.popup(&[("Pinned to screen edge".into(), m == Mode::Pinned), ("On desktop".into(), m == Mode::Desktop), ("Floating window".into(), m == Mode::Window), (String::new(), false), ("Settings".into(), false), ("Quit Gads".into(), false)]) {
+            1 => self.set_mode(Mode::Pinned),
+            2 => self.set_mode(Mode::Desktop),
+            3 => self.set_mode(Mode::Window),
+            5 => if !self.settings { self.act(Act::Settings) },
+            6 => self.act(Act::Quit),
+            _ => {}
+        }
+    }
+    /// While dragging: is the pointer at an outer edge of the desktop?
+    fn edge_at(&self) -> Option<(i32, bool)> {
+        let mut p = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut p); }
+        let ms = monitors();
+        let inside = |r: &RECT, x: i32| x >= r.left && x < r.right && p.y >= r.top && p.y < r.bottom;
+        let i = ms.iter().position(|r| inside(r, p.x))?;
+        let r = ms[i];
+        let free = |x: i32| !ms.iter().any(|q| inside(q, x));
+        if p.x - r.left < 40 && free(r.left - 1) { Some((i as i32, false)) } else if r.right - p.x < 40 && free(r.right) { Some((i as i32, true)) } else { None }
+    }
+}
+fn copy<const N: usize>(to: &mut [u16; N], s: &str) { for (a, b) in to[..N - 1].iter_mut().zip(s.encode_utf16()) { *a = b; } }
+
+unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut App;
+    if p.is_null() { return DefWindowProcW(h, m, wp, lp); }
+    let a = &mut *p;
+    let xy = |l: LPARAM| ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32);
+    let s = a.g.scale;
+    match m {
+        WM_TIMER => a.tick(),
+        WM_NCHITTEST => {
+            let (x, y) = xy(lp);
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            if a.cfg.mode == Mode::Window && (r.bottom - y) as f32 / s < 7.0 { return LRESULT(HTBOTTOM as isize); }
+            let (x, y) = ((x - r.left) as f32 / s, (y - r.top) as f32 / s);
+            return LRESULT(if y < HEAD && a.hit(x, y).is_none() { HTCAPTION } else { HTCLIENT } as isize);
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = xy(lp);
+            let new = (x as f32 / s, y as f32 / s);
+            if new == a.mouse { return LRESULT(0); }
+            a.mouse = new;
+            if !a.tracking {
+                a.tracking = true;
+                let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
+            }
+            a.hover = a.hit(a.mouse.0, a.mouse.1);
+            a.draw();
+        }
+        WM_MOUSELEAVE => { a.tracking = false; a.mouse = (-1.0, -1.0); a.hover = None; a.draw(); }
+        WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => { SetCursor(LoadCursorW(None, if a.hover.is_some() { IDC_HAND } else { IDC_ARROW }).ok()); return LRESULT(1); }
+        WM_LBUTTONDOWN => {
+            let (x, y) = xy(lp);
+            if let Some(z) = a.hit(x as f32 / s, y as f32 / s) { a.act(z); } else if a.confirm.take().is_some() { a.draw(); }
+        }
+        WM_RBUTTONUP | WM_NCRBUTTONUP => a.menu(),
+        WM_MOUSEWHEEL => {
+            let d = (wp.0 >> 16) as i16 as f32 / 120.0;
+            if a.over_list() { a.scroll -= d * 75.0 } else { a.page_scroll = (a.page_scroll - d * 60.0).clamp(0.0, a.page_max) }
+            a.draw();
+        }
+        WM_MOVING => {
+            let r = &mut *(lp.0 as *mut RECT);
+            if a.cfg.mode != Mode::Window {
+                a.release_edge();
+                a.cfg.mode = Mode::Window;
+                SetWindowLongPtrW(h, GWLP_HWNDPARENT, 0);
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, KEEP);
+            }
+            r.bottom = r.top + (a.cfg.h as f32 * s) as i32;
+            let was = a.snap;
+            a.snap_to = a.edge_at();
+            a.snap = a.snap_to.is_some();
+            if was != a.snap { a.draw(); }
+            return LRESULT(1);
+        }
+        WM_SIZE => a.draw(),
+        WM_EXITSIZEMOVE => {
+            let mut r = RECT::default();
+            let _ = GetWindowRect(h, &mut r);
+            a.snap = false;
+            if let Some((i, right)) = a.snap_to.take() { a.cfg.monitor = i; a.cfg.right = right; a.set_mode(Mode::Pinned); }
+            else if a.cfg.mode == Mode::Window { a.cfg.x = r.left; a.cfg.y = r.top; a.cfg.h = ((r.bottom - r.top) as f32 / s) as i32; a.cfg.save(); a.draw(); }
+        }
+        WM_GETMINMAXINFO => { let i = &mut *(lp.0 as *mut MINMAXINFO); i.ptMinTrackSize.y = (300.0 * s) as i32; }
+        WM_WINDOWPOSCHANGING if a.cfg.mode == Mode::Desktop => {
+            let w = &mut *(lp.0 as *mut WINDOWPOS);
+            if !w.flags.contains(SWP_NOZORDER) { w.hwndInsertAfter = HWND_BOTTOM; }
+        }
+        WM_DPICHANGED => {
+            let r = *(lp.0 as *const RECT);
+            a.names.clear();
+            if a.cfg.mode == Mode::Window { let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); a.draw(); } else { a.place(); }
+        }
+        WM_DISPLAYCHANGE => a.place(),
+        WM_SETTINGCHANGE if a.cfg.mode == Mode::Desktop && wp.0 as u32 == SPI_SETWORKAREA.0 => a.place(),
+        WM_BAR => match wp.0 as u32 {
+            ABN_POSCHANGED => a.place(),
+            ABN_FULLSCREENAPP => { a.covered = lp.0 != 0; let _ = SetWindowPos(h, Some(if a.covered { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, KEEP); }
+            _ => {}
+        },
+        WM_TRAY => match lp.0 as u32 {
+            WM_RBUTTONUP => a.menu(),
+            WM_LBUTTONUP => { let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, KEEP); }
+            _ => {}
+        },
+        WM_IP => {
+            a.public_ip = *Box::from_raw(lp.0 as *mut Option<String>);
+            a.ip_busy = false;
+            if a.public_ip.is_none() { a.note = Some(("Could not look up the public IP.".into(), Instant::now())); }
+            a.draw();
+        }
+        WM_DESTROY => { a.release_edge(); let _ = Shell_NotifyIconW(NIM_DELETE, &a.tray()); PostQuitMessage(0); }
+        _ if m == a.taskbar_msg && m != 0 => { a.add_tray(); a.bar = false; a.place(); }
+        _ => return DefWindowProcW(h, m, wp, lp),
+    }
+    LRESULT(0)
+}
+
+/// `--shot out.bmp [pin|desk|window] [height] [minutes] [settings|-] [scale]` renders the dock to a file without showing a window.
+/// Used for the README, so it starts from default settings and hides private details: only well-known apps and a placeholder address.
+fn shot(a: &[String]) -> Result<()> {
+    let mut app = App::new()?;
+    let g = |i: usize| a.get(i).map(String::as_str).unwrap_or("");
+    app.cfg = Cfg { look: if g(1) == "desk" { Look::Frosted } else { Look::Solid }, ..Cfg::default() };
+    app.d.by_mem = true;
+    app.cfg.mode = match g(1) { "desk" => Mode::Desktop, "window" => Mode::Window, _ => Mode::Pinned };
+    let h: i32 = g(2).parse().unwrap_or(1032);
+    app.fake = g(3).parse().ok().filter(|m: &f64| *m >= 0.0);
+    app.settings = g(4) == "settings";
+    app.clock();
+    let scale: f32 = g(5).parse().unwrap_or(1.0);
+    for _ in 0..20 {
+        app.d.tick(false, true);
+        const KNOWN: [&str; 13] = ["chrome.exe", "msedge.exe", "msedgewebview2.exe", "firefox.exe", "explorer.exe", "svchost.exe", "dwm.exe", "memory compression", "system", "searchhost.exe", "startmenuexperiencehost.exe", "taskmgr.exe", "textinputhost.exe"];
+        app.d.groups.retain(|g| KNOWN.contains(&g.name.to_lowercase().as_str()));
+        app.d.ip = "192.168.1.10".into();
+        app.render((WIDTH * scale) as i32, (h as f32 * scale) as i32, scale);
+        unsafe { Sleep(1000); }
+    }
+    let (w, h) = (app.g.w, app.g.h);
+    let n = (w * h * 4) as usize;
+    let px = unsafe { std::slice::from_raw_parts(app.g.bits, n) };
+    let mut f = Vec::with_capacity(n + 54);
+    f.extend(b"BM");
+    f.extend((n as u32 + 54).to_le_bytes());
+    f.extend([0; 4]);
+    f.extend(54u32.to_le_bytes());
+    f.extend(40u32.to_le_bytes());
+    f.extend(w.to_le_bytes());
+    f.extend((-h).to_le_bytes());
+    f.extend([1, 0, 32, 0]);
+    f.extend([0; 24]);
+    for p in px.chunks(4) {
+        let k = 255 - p[3] as u32;
+        for (c, b) in [(p[0], 110u32), (p[1], 52), (p[2], 22)] { f.push((c as u32 + b * k / 255).min(255) as u8); }
+        f.push(255);
+    }
+    std::fs::write(g(0), f).map_err(|e| Error::new(E_FAIL, e.to_string()))
+}
+
+fn main() -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        match args.first().map(String::as_str) {
+            Some("--shot") => return shot(&args[1..]),
+            Some("--uninstall") => {
+                if MessageBoxW(None, w!("Remove Gads and its settings from this PC?"), w!("Uninstall Gads"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    if let Ok(h) = FindWindowW(w!("GadsDock"), None) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800); }
+                    sys::uninstall();
+                }
+                return Ok(());
+            }
+            Some("--wait") => Sleep(800), // started by the copy that just installed us
+            _ => {}
+        }
+        let _one = CreateMutexW(None, true, w!("Local\\GadsDock"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS { return Ok(()); }
+        let inst = GetModuleHandleW(None)?;
+        let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: w!("GadsDock"), hIcon: LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        RegisterClassW(&class);
+        let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("GadsDock"), w!("Gads"), WS_POPUP, 0, 0, 320, 400, None, None, Some(inst.into()), None)?;
+        let mut app = Box::new(App::new()?);
+        app.hwnd = hwnd;
+        app.taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+        app.d.tick(false, true);
+        let p = Box::into_raw(app);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, p as isize);
+        (*p).add_tray();
+        (*p).place();
+        SetTimer(Some(hwnd), 1, 1000, None);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
+        Ok(())
+    }
+}

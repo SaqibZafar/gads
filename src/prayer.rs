@@ -1,0 +1,80 @@
+//! Prayer times (solar-angle method) and the tabular Hijri calendar. All times are minutes after local midnight.
+pub const NAMES: [&str; 6] = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"];
+/// name, Fajr angle, Isha angle (negative = fixed minutes after Maghrib)
+pub const METHODS: [(&str, f64, f64); 5] = [
+    ("Karachi", 18.0, 18.0),
+    ("Muslim World League", 18.0, 17.0),
+    ("North America", 15.0, 15.0),
+    ("Egypt", 19.5, 17.5),
+    ("Umm al-Qura", 18.5, -90.0),
+];
+pub const CITIES: [(&str, f64, f64); 12] = [
+    ("Lahore", 31.5204, 74.3587), ("Karachi", 24.8607, 67.0011), ("Islamabad", 33.6844, 73.0479),
+    ("Faisalabad", 31.4504, 73.1350), ("Multan", 30.1575, 71.5249), ("Peshawar", 34.0151, 71.5249),
+    ("Quetta", 30.1798, 66.9750), ("Makkah", 21.3891, 39.8579), ("Madinah", 24.5247, 39.5692),
+    ("Dubai", 25.2048, 55.2708), ("London", 51.5074, -0.1278), ("New York", 40.7128, -74.0060),
+];
+
+pub fn julian(y: i32, m: i32, d: i32) -> f64 {
+    let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
+    let a = (y as f64 / 100.0).floor();
+    (365.25 * (y + 4716) as f64).floor() + (30.6001 * (m + 1) as f64).floor() + d as f64 + (2.0 - a + (a / 4.0).floor()) - 1524.5
+}
+fn fix(a: f64, n: f64) -> f64 { a.rem_euclid(n) }
+fn sun(jd: f64) -> (f64, f64) {
+    let d = jd - 2451545.0;
+    let g = fix(357.529 + 0.98560028 * d, 360.0).to_radians();
+    let q = fix(280.459 + 0.98564736 * d, 360.0);
+    let l = fix(q + 1.915 * g.sin() + 0.020 * (2.0 * g).sin(), 360.0).to_radians();
+    let e = (23.439 - 0.00000036 * d).to_radians();
+    let ra = (e.cos() * l.sin()).atan2(l.cos()).to_degrees() / 15.0;
+    let mut eqt = q / 15.0 - fix(ra, 24.0);
+    if eqt > 12.0 { eqt -= 24.0 } else if eqt < -12.0 { eqt += 24.0 }
+    ((e.sin() * l.sin()).asin(), eqt)
+}
+pub fn times(date: (i32, i32, i32), lat: f64, lon: f64, tz_min: f64, method: usize, hanafi: bool) -> [f64; 6] {
+    let jd = julian(date.0, date.1, date.2) - lon / 360.0;
+    let m = METHODS[method % METHODS.len()];
+    let la = lat.to_radians();
+    let noon = |h: f64| 12.0 - sun(jd + h / 24.0).1;
+    let at = |angle: f64, h: f64, sign: f64| {
+        let dec = sun(jd + h / 24.0).0;
+        let c = (-angle.to_radians().sin() - dec.sin() * la.sin()) / (dec.cos() * la.cos());
+        noon(h) + sign * c.clamp(-1.0, 1.0).acos().to_degrees() / 15.0
+    };
+    let asr_dec = sun(jd + 15.0 / 24.0).0;
+    let f = if hanafi { 2.0 } else { 1.0 };
+    let asr_angle = -(1.0 / (f + (la - asr_dec).abs().tan())).atan().to_degrees();
+    let mut h = [at(m.1, 5.0, -1.0), at(0.833, 6.0, -1.0), noon(12.0), at(asr_angle, 15.0, 1.0), at(0.833, 18.0, 1.0), 0.0];
+    h[5] = if m.2 < 0.0 { h[4] - m.2 / 60.0 } else { at(m.2, 18.0, 1.0) };
+    let mut t = h.map(|x| (x * 60.0 + tz_min - lon * 4.0).round());
+    // Pakistani timetables add a few safety minutes.
+    if method == 0 { for (a, b) in t.iter_mut().zip([1.0, 1.0, 4.0, 0.0, 3.0, 0.0]) { *a += b; } }
+    t
+}
+pub fn hijri(date: (i32, i32, i32), adjust: i32) -> String {
+    const M: [&str; 12] = ["Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Shaban", "Ramadan", "Shawwal", "Dhul Qadah", "Dhul Hijjah"];
+    let jd = (julian(date.0, date.1, date.2) + 0.5) as i64 + adjust as i64;
+    let l = jd - 1948440 + 10632;
+    let n = (l - 1) / 10631;
+    let l = l - 10631 * n + 354;
+    let j = ((10985 - l) / 5316) * ((50 * l) / 17719) + (l / 5670) * ((43 * l) / 15238);
+    let l = l - ((30 - j) / 15) * ((17719 * j) / 50) - (j / 16) * ((15238 * j) / 43) + 29;
+    let m = (24 * l) / 709;
+    format!("{} {} {}", l - (709 * m) / 24, M[(m - 1).clamp(0, 11) as usize], 30 * n + j - 30)
+}
+pub fn clock(m: f64) -> String {
+    let m = (m as i64).rem_euclid(1440);
+    format!("{}:{:02}", if (m / 60) % 12 == 0 { 12 } else { (m / 60) % 12 }, m % 60)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lahore_december() {
+        // Reference: a Lahore timetable, 17 Dec 2026.
+        let t = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 0, true);
+        println!("{:?} {}", t.map(clock), hijri((2026, 12, 17), 0));
+        for (a, b) in t.iter().zip([329.0, 416.0, 723.0, 924.0, 1025.0, 1109.0]) { assert!((a - b).abs() < 0.5, "{a} vs {b}"); }
+    }
+}

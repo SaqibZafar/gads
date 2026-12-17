@@ -1,0 +1,116 @@
+# Gads
+
+A light, always-on dock for Windows 11. It shows prayer times, processor, memory, graphics, running apps, network and drive activity in one column at the edge of your screen.
+
+It is a native program written in Rust and drawn with Direct2D. There is no browser, web view or separate runtime inside: one file, about 0.7 MB.
+
+![Gads pinned, on the desktop, and its settings](docs/screenshot.png)
+
+## What it does
+
+| Section | Shows |
+|---|---|
+| **Prayer times** | Countdown to the next azan, all six times, the sun's position, and a sky that changes through the day |
+| **Processor** | Load, live clock speed, one minute of history, and every thread |
+| **Memory and graphics** | Memory in use, graphics load and temperature |
+| **Apps** | Every process grouped by app, sortable by processor or memory use, with a button to end one |
+| **Network** | Download and upload speed, session totals, local address, and public address on request |
+| **Drives** | Free space, plus live read and write speed for each drive |
+
+You can turn any section off in settings.
+
+### Three ways to place it
+
+- **Pinned:** reserves a strip at the left or right edge of a screen, the way the taskbar does. Maximised windows stop at the dock instead of covering it.
+- **On desktop:** separate cards that sit on your wallpaper, behind your windows.
+- **Window:** a floating panel that stays on top.
+
+Drag the dock by its clock to pull it off an edge. Drop it at an outer edge of your screens to pin it again.
+
+### Background
+
+Choose **Solid**, **Frosted** (blurred glass) or **Clear**. Frosted and Clear have light, medium and dark tints.
+
+## Install
+
+1. Download `Gads.exe` from the [latest release](https://github.com/SaqibZafar/gads/releases/latest).
+2. Run it. The dock appears at the right edge of your right-most screen.
+3. To keep it, click the gear, then **Install on this PC**.
+
+Installing needs no administrator rights. It copies the program to `%LOCALAPPDATA%\Programs\Gads`, adds a Start menu entry, and starts Gads when you sign in. You can turn off starting at sign-in from the same settings page.
+
+The program is not code-signed, so Windows may warn about an unknown publisher the first time you run it.
+
+**To remove it,** use **Uninstall** in the dock's settings, or Windows **Settings > Apps**.
+
+## Using it
+
+| To do this | Do this |
+|---|---|
+| Open settings | Click the gear |
+| Change the mode | Click the icon beside the gear, or right-click the dock |
+| Sort apps | Click **CPU** or **Memory** above the list |
+| End an app | Click **×** on its row, then **End** |
+| Move the dock | Drag it by the clock |
+
+Ending an app closes all of its processes immediately, so unsaved work in it is lost. Core Windows processes have no **×**.
+
+## Prayer times
+
+Times are calculated on your PC, with no internet connection.
+
+- **Cities:** Lahore, Karachi, Islamabad, Faisalabad, Multan, Peshawar, Quetta, Makkah, Madinah, Dubai, London and New York.
+- **Methods:** Karachi, Muslim World League, North America, Egypt and Umm al-Qura.
+- **Asr:** Standard or Hanafi.
+- **Hijri date:** adjustable by up to two days either way.
+
+The Karachi method adds a few safety minutes, as many Pakistani timetables do: 1 to Fajr and sunrise, 4 to Dhuhr and 3 to Maghrib. Times are shown in your PC's time zone, so pick a city in that zone. Compare them with your local mosque before relying on them.
+
+## Performance
+
+Measured on a Ryzen 7 5800X with the dock pinned and every section on:
+
+| | |
+|---|---|
+| Memory | 23–27 MB |
+| Processor | 0.1–0.2% |
+
+Most readings update every second or two. Sampling and drawing stop while a full-screen app covers the dock.
+
+## Privacy
+
+Gads has no telemetry and no accounts. It connects to the internet only when you click **Show public IP**, which asks [api.ipify.org](https://www.ipify.org) for your address. Settings are stored in `%LOCALAPPDATA%\Gads\settings.ini`.
+
+## Build from source
+
+You need 64-bit Windows, [Rust](https://rustup.rs), and the Visual Studio C++ build tools with the Windows SDK.
+
+```powershell
+git clone https://github.com/SaqibZafar/gads.git
+cd gads
+cargo build --release
+```
+
+The program is created at `target\release\Gads.exe`. Run the tests with `cargo test`. One of them starts a copy of `ping.exe` and ends it, to check the **End** button's logic.
+
+### Source layout
+
+| File | Contents |
+|---|---|
+| `src/main.rs` | Window, modes, edge pinning, input, tray icon and notifications |
+| `src/ui.rs` | Layout and everything drawn on the dock |
+| `src/gfx.rs` | Direct2D and text drawing |
+| `src/data.rs` | System readings and ending processes |
+| `src/prayer.rs` | Prayer times and the Hijri calendar |
+| `src/sys.rs` | Settings, install and uninstall, app icons, public IP lookup |
+
+## Known limits
+
+- Built and tested on Windows 11. Windows 10 is untested.
+- Drag a window over the pinned dock by hand and it slides behind it. Only maximised and snapped windows are kept clear.
+- Frosted uses an undocumented Windows feature, so a future Windows update could change how it looks.
+- Some apps that run as administrator can't be ended, because Gads runs without those rights.
+
+## Credits
+
+The typeface is [Geist](https://github.com/vercel/geist-font), used under the [SIL Open Font License](assets/Geist-OFL.txt).

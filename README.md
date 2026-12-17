@@ -111,6 +111,8 @@ The program is created at `target\release\Gads.exe`. Run the tests with `cargo t
 - Frosted uses an undocumented Windows feature, so a future Windows update could change how it looks.
 - Some apps that run as administrator can't be ended, because Gads runs without those rights.
 
-## Credits
+## License
 
-The typeface is [Geist](https://github.com/vercel/geist-font), used under the [SIL Open Font License](assets/Geist-OFL.txt).
+Gads is released under the [MIT License](LICENSE).
+
+The bundled typeface is [Geist](https://github.com/vercel/geist-font), used under the [SIL Open Font License](assets/Geist-OFL.txt).

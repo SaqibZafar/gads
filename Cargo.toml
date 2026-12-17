@@ -3,6 +3,8 @@ name = "gads"
 version = "0.1.0"
 edition = "2021"
 description = "Gads desktop dock"
+license = "MIT"
+repository = "https://github.com/SaqibZafar/gads"
 
 [[bin]]
 name = "Gads"

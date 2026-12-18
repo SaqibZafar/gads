@@ -58,5 +58,9 @@ mod tests {
         assert_eq!(nearest(31.474, 74.284).unwrap().name, "Lahore"); // Model Town, a Lahore suburb
         assert_eq!(country(nearest(51.5, -0.12).unwrap().country).0, "GB");
         assert!(cities().count() > 30000);
+        // The fallback city is a real entry in the list, so the City drop-down shows it ticked.
+        let f = crate::sys::FALLBACK;
+        let ny = in_country(f.1).into_iter().find(|c| c.name == f.0).expect("fallback city in list");
+        assert!((ny.lat - f.2).abs() < 0.05 && (ny.lon - f.3).abs() < 0.05);
     }
 }

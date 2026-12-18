@@ -1,6 +1,6 @@
 # Privacy policy for Sidebar Dock
 
-Last updated: 18 December 2026 (version 0.5.0)
+Last updated: 18 December 2026 (version 0.6.0)
 
 Sidebar Dock runs entirely on your PC. It has no accounts, no ads, no analytics and no telemetry. It never sends personal information to the developer or to anyone else. The only personal information it handles is your location, and only if you turn on location detection; it stays on your PC (see Location below).
 
@@ -12,14 +12,19 @@ To draw its meters, Sidebar Dock reads processor, memory, graphics, network, dri
 
 Prayer times depend on where you are. You choose how Sidebar Dock knows that:
 
-- **Choose city** (the default): you pick a country and city from a list built into the program. No location data is read.
-- **Detect location**: only if you turn this on, Sidebar Dock asks Windows location services for your PC's position when you turn it on and then every few hours. Windows asks for your permission first, and you can withdraw it at any time in Windows Settings > Privacy & security > Location, or by switching back to Choose city.
+Prayer times are off when Sidebar Dock is first installed, and no location is read while they're off.
+
+- **The first time you turn prayer times on**, Sidebar Dock asks Windows for your location once. Windows shows its own permission prompt. If you allow it, your position is used and refreshed every few hours. If you refuse, Sidebar Dock uses New York City until you pick your own city, and it doesn't ask again.
+- **Choose city**: you pick a country and city from a list built into the program. No location data is read.
+- **Detect location**: Sidebar Dock asks Windows for your PC's position when you turn it on and then every few hours. You can withdraw permission at any time in Windows Settings > Privacy & security > Location, or by switching to Choose city.
 
 Your position is used only on your PC, to calculate prayer times and to show the nearest city's name. It is saved in the settings file below so the times stay right after a restart. Sidebar Dock never sends your location to the developer or to anyone else, and never shares it with other users. Looking up the nearest city uses the built-in list, with no internet connection.
 
 ## What it stores
 
-Your settings, such as the dock's position, your chosen or detected location, and the prayer-time method, are saved in a small file on your PC (`%LOCALAPPDATA%\SidebarDock\settings.ini`). Uninstalling Sidebar Dock removes it.
+Your settings, such as the dock's position, colours, your chosen or detected location, and the prayer-time method, are saved in a small file on your PC: `%USERPROFILE%\.sidebardock\settings.ini`. It is never sent anywhere.
+
+The file is kept when you uninstall, so reinstalling Sidebar Dock brings your settings back. To delete it, click **Reset settings** in the dock's settings before uninstalling, or delete the `.sidebardock` folder in your user folder.
 
 ## When it uses the internet
 

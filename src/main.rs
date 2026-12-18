@@ -44,7 +44,7 @@ pub struct App {
     bar: bool, covered: bool, snap_to: Option<(i32, bool)>, gen: u32, taskbar_msg: u32, warned: Vec<char>, tracking: bool,
     pub cards: Vec<(f32, f32)>, pub ink2: u32, pub dim: u32, shape: Option<Vec<(i32, i32)>>,
     toast_hwnd: HWND, queue: VecDeque<Note>, toast: Option<Toast>, tg: Option<Gfx>,
-    pub loc_busy: bool, loc_at: Option<Instant>, pub loc_err: Option<String>,
+    pub loc_busy: bool, loc_at: Option<Instant>, pub loc_err: Option<String>, loc_first: bool, pub blue: u32,
 }
 /// A drop-down entry: a choice with its id, a dividing line, or a submenu.
 pub enum Item { Pick(String, usize, bool), Line, Sub(String, Vec<Item>) }
@@ -122,7 +122,7 @@ impl App {
         let mut a = App {
             hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0),
             confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(),
-            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, loc_busy: false, loc_at: None, loc_err: None, cfg,
+            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, loc_busy: false, loc_at: None, loc_err: None, loc_first: false, blue: sys::ACCENTS[0].1, cfg,
         };
         a.clock();
         Ok(a)
@@ -178,7 +178,7 @@ impl App {
     }
     pub fn prayer_note(&mut self, i: usize, before: bool) {
         let (n, p) = (prayer::NAMES[i], self.prayers[i]);
-        let at = format!("{} {}", prayer::clock(p), if p < 720.0 { "AM" } else { "PM" });
+        let at = self.hm_full(p);
         let city = self.cfg.place.clone();
         let (title, body) = match (i, before) {
             (1, true) => ("Sunrise in 5 minutes".to_string(), format!("Fajr time ends at {at}, {city}.")),
@@ -186,7 +186,7 @@ impl App {
             (_, true) => (format!("{n} in 5 minutes"), format!("Azan at {at}, {city}.")),
             (_, false) => (format!("It is time for {n}"), format!("Azan {at}, {city}.")),
         };
-        self.notify(Note { title, body, icon: if i == 1 { '\u{E706}' } else { '\u{EA8F}' }, accent: 0xFF4F9EF5 });
+        self.notify(Note { title, body, icon: if i == 1 { '\u{E706}' } else { '\u{EA8F}' }, accent: sys::ACCENTS[self.cfg.accent].1 });
     }
     pub fn notify(&mut self, n: Note) {
         self.queue.push_back(n);
@@ -417,11 +417,39 @@ impl App {
             Act::Monitor => { let n = monitors().len(); self.cfg.monitor = ((self.monitor_index(n) + 1) % n.max(1)) as i32; self.cfg.x = i32::MIN; place = true; }
             Act::Section(i) => {
                 self.cfg.show[i] = !self.cfg.show[i];
+                // Prayer times need a place. The first time they're turned on, ask Windows for the location once;
+                // if that's refused, New York City is used until the user picks a city.
+                if i == 0 && self.cfg.show[0] && !self.cfg.asked {
+                    self.cfg.asked = true;
+                    self.cfg.locate = true;
+                    self.loc_first = true;
+                    self.locate();
+                }
                 if i == 3 && self.cfg.show[3] && self.d.gpu.is_none() { self.d.gpu = data::init_gpu(); }
             }
             Act::City | Act::Method | Act::School => { self.choose(&a); self.clock(); }
             Act::Country => { self.choose_country(); self.clock(); }
-            Act::Locate(on) => { self.cfg.locate = on; self.loc_err = None; if on { self.locate() } }
+            Act::Locate(on) => { self.cfg.locate = on; self.cfg.asked = true; self.loc_err = None; if on { self.locate() } }
+            Act::Font => {
+                let items: Vec<_> = sys::FONT_NAMES.iter().enumerate().map(|(i, n)| (n.to_string(), i == self.cfg.font)).collect();
+                if let Some(i) = self.popup(&items).checked_sub(1) { self.cfg.font = i; }
+            }
+            Act::ClockCol(i) => self.cfg.clock_col = i,
+            Act::DateCol(i) => self.cfg.date_col = i,
+            Act::Accent(i) => self.cfg.accent = i,
+            Act::H24 => self.cfg.h24 = !self.cfg.h24,
+            Act::Secs => self.cfg.secs = !self.cfg.secs,
+            Act::ResetSettings => unsafe {
+                if MessageBoxW(Some(self.hwnd), w!("Reset every Sidebar Dock setting, including your location, to how it was on first install?"), w!("Reset settings"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    sys::reset_settings();
+                    let pos = (self.cfg.mode, self.cfg.right, self.cfg.monitor);
+                    self.cfg = Cfg::load();
+                    (self.cfg.mode, self.cfg.right, self.cfg.monitor) = pos; // keep the dock where it is
+                    self.loc_err = None;
+                    self.clock();
+                    place = true;
+                }
+            },
             Act::Relocate => self.locate(),
             Act::LocSettings => unsafe { let _ = ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-location"), None, None, SW_SHOWNORMAL); },
             Act::Adjust(i, d) => { self.cfg.adjust[i] = (self.cfg.adjust[i] + d).clamp(-30, 30); self.clock(); }
@@ -446,7 +474,7 @@ impl App {
                 Err(e) => unsafe { MessageBoxW(Some(self.hwnd), &HSTRING::from(e), w!("Sidebar Dock"), MB_ICONWARNING); },
             },
             Act::Uninstall => unsafe {
-                if MessageBoxW(Some(self.hwnd), w!("Remove Sidebar Dock and its settings from this PC?"), w!("Uninstall Sidebar Dock"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                if MessageBoxW(Some(self.hwnd), w!("Remove Sidebar Dock from this PC?\n\nYour settings are kept, so reinstalling brings them back. To delete them too, click Reset settings first."), w!("Uninstall Sidebar Dock"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
                     let _ = DestroyWindow(self.hwnd);
                     sys::uninstall();
                     return;
@@ -691,8 +719,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     a.cfg.save();
                     a.clock();
                 }
+                Err(e) if a.loc_first => {
+                    // Location refused the first time: fall back to New York City and say how to change it.
+                    a.cfg.locate = false;
+                    let f = sys::FALLBACK;
+                    (a.cfg.place, a.cfg.cc, a.cfg.lat, a.cfg.lon) = (f.0.into(), f.1.into(), f.2, f.3);
+                    a.cfg.save();
+                    a.clock();
+                    let _ = e;
+                    a.notify(Note { title: "Showing New York City".into(), body: "Location is off. Pick your city in settings.".into(), icon: '\u{E707}', accent: sys::ACCENTS[a.cfg.accent].1 });
+                }
                 Err(e) => a.loc_err = Some(e),
             }
+            a.loc_first = false;
             a.draw();
         }
         WM_DESTROY => { a.release_edge(); let _ = Shell_NotifyIconW(NIM_DELETE, &a.tray()); PostQuitMessage(0); }
@@ -725,7 +764,7 @@ unsafe extern "system" fn toast_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
 fn shot(a: &[String]) -> Result<()> {
     let mut app = App::new()?;
     let g = |i: usize| a.get(i).map(String::as_str).unwrap_or("");
-    app.cfg = Cfg { look: if g(1) == "desk" { Look::Frosted } else { Look::Solid }, ..Cfg::default() };
+    app.cfg = Cfg { look: if g(1) == "desk" { Look::Frosted } else { Look::Solid }, show: [true; 7], place: "Lahore".into(), cc: "PK".into(), lat: 31.5204, lon: 74.3587, ..Cfg::default() };
     app.d.by_mem = true;
     app.cfg.mode = match g(1) { "desk" => Mode::Desktop, "window" => Mode::Window, _ => Mode::Pinned };
     let h: i32 = g(2).parse().unwrap_or(1032);
@@ -779,7 +818,7 @@ fn main() -> Result<()> {
         match args.first().map(String::as_str) {
             Some("--shot") => return shot(&args[1..]),
             Some("--uninstall") => {
-                if MessageBoxW(None, w!("Remove Sidebar Dock and its settings from this PC?"), w!("Uninstall Sidebar Dock"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                if MessageBoxW(None, w!("Remove Sidebar Dock from this PC?\n\nYour settings are kept, so reinstalling brings them back. To delete them too, click Reset settings first."), w!("Uninstall Sidebar Dock"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
                     if let Ok(h) = FindWindowW(w!("SidebarDock"), None) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800); }
                     sys::uninstall();
                 }

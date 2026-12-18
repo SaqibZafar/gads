@@ -29,7 +29,7 @@ static GEIST: &[u8] = include_bytes!("../assets/Geist.ttf");
 pub struct Gfx {
     f: ID2D1Factory, dw: IDWriteFactory, pub rt: ID2D1DCRenderTarget, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, icon_font: PCWSTR,
     pub dc: HDC, bmp: HBITMAP, pub bits: *mut u8, pub w: i32, pub h: i32, pub scale: f32,
-    fmts: HashMap<(u32, u32, Al, Face), IDWriteTextFormat>, pub gen: u32,
+    fmts: HashMap<(u32, u32, Al, Face), IDWriteTextFormat>, pub gen: u32, family: &'static str,
     font: IDWriteFontCollection1, tnum: IDWriteTypography, smooth: IDWriteRenderingParams, pub shadow: bool,
 }
 impl Gfx {
@@ -55,7 +55,7 @@ impl Gfx {
             let mut fonts = None; dw.GetSystemFontCollection(&mut fonts, false)?;
             let (mut i, mut ok) = (0, BOOL(0));
             if let Some(c) = fonts { c.FindFamilyName(w!("Segoe Fluent Icons"), &mut i, &mut ok)?; }
-            Ok(Gfx { f, dw, rt, brush, round, icon_font: if ok.as_bool() { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") }, dc: CreateCompatibleDC(None), bmp: HBITMAP::default(), bits: std::ptr::null_mut(), w: 0, h: 0, scale: 1.0, fmts: HashMap::new(), gen: 0, font, tnum, smooth, shadow: false })
+            Ok(Gfx { f, dw, rt, brush, round, icon_font: if ok.as_bool() { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") }, dc: CreateCompatibleDC(None), bmp: HBITMAP::default(), bits: std::ptr::null_mut(), w: 0, h: 0, scale: 1.0, fmts: HashMap::new(), gen: 0, family: "Geist", font, tnum, smooth, shadow: false })
         }
     }
     unsafe fn target(f: &ID2D1Factory) -> Result<ID2D1DCRenderTarget> {
@@ -135,11 +135,18 @@ impl Gfx {
         self.line(&p, c, t, None);
         for e in [p[0], p[n]] { self.dot(e.X, e.Y, t / 2.0, c); }
     }
+    /// Typeface for all text. "Geist" is the built-in one; any other name comes from the fonts installed in Windows.
+    pub fn set_family(&mut self, f: &'static str) { if f != self.family { self.family = f; self.fmts.clear(); } }
     fn fmt(&mut self, size: f32, wt: u32, al: Al, face: Face) -> Result<IDWriteTextFormat> {
         let k = ((size * 10.0) as u32, wt, al, face);
         if let Some(f) = self.fmts.get(&k) { return Ok(f.clone()); }
         unsafe {
-            let (fam, col) = match face { Face::Text => (w!("Geist"), Some(self.font.cast::<IDWriteFontCollection>()?)), Face::Icon => (self.icon_font, None) };
+            let name = HSTRING::from(self.family);
+            let (fam, col) = match face {
+                Face::Text if self.family == "Geist" => (w!("Geist"), Some(self.font.cast::<IDWriteFontCollection>()?)),
+                Face::Text => (PCWSTR(name.as_ptr()), None),
+                Face::Icon => (self.icon_font, None),
+            };
             let f = self.dw.CreateTextFormat(fam, col.as_ref(), DWRITE_FONT_WEIGHT(wt as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
             f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;

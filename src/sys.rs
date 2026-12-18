@@ -17,21 +17,42 @@ pub enum Mode { Pinned, Desktop, Window }
 pub enum Look { Solid, Frosted, Clear }
 pub const SECTIONS: [&str; 7] = ["Prayer times", "Processor", "Memory", "Graphics", "Apps", "Network", "Drives"];
 #[derive(Clone)]
-pub struct Cfg { pub mode: Mode, pub look: Look, pub tint: i32, pub right: bool, pub monitor: i32, pub show: [bool; 7], pub locate: bool, pub place: String, pub cc: String, pub lat: f64, pub lon: f64, pub method: usize, pub school: usize, pub adjust: [i32; 6], pub hijri: i32, pub azan: bool, pub alert: [bool; 6], pub sound: bool, pub low: bool, pub by_mem: bool, pub x: i32, pub y: i32, pub h: i32 }
-impl Default for Cfg { fn default() -> Self { Cfg { mode: Mode::Pinned, look: Look::Frosted, tint: 1, right: true, monitor: -1, show: [true; 7], locate: false, place: "Lahore".into(), cc: "PK".into(), lat: 31.5204, lon: 74.3587, method: 0, school: 0, adjust: [0; 6], hijri: 0, azan: true, alert: [true, false, true, true, true, true], sound: true, low: true, by_mem: true, x: i32::MIN, y: 80, h: 790 } } }
+pub struct Cfg {
+    pub mode: Mode, pub look: Look, pub tint: i32, pub right: bool, pub monitor: i32, pub show: [bool; 7],
+    pub locate: bool, pub asked: bool, pub place: String, pub cc: String, pub lat: f64, pub lon: f64,
+    pub method: usize, pub school: usize, pub adjust: [i32; 6], pub hijri: i32, pub azan: bool, pub alert: [bool; 6], pub sound: bool, pub low: bool,
+    pub font: usize, pub clock_col: usize, pub date_col: usize, pub accent: usize, pub h24: bool, pub secs: bool,
+    pub by_mem: bool, pub x: i32, pub y: i32, pub h: i32,
+}
+/// Where prayer times point until the user allows location or picks a city.
+pub const FALLBACK: (&str, &str, f64, f64) = ("New York City", "US", 40.71, -74.01);
+impl Default for Cfg {
+    fn default() -> Self {
+        Cfg {
+            mode: Mode::Pinned, look: Look::Frosted, tint: 1, right: true, monitor: -1,
+            // Prayer times start off; turning them on asks for location once.
+            show: [false, true, true, true, true, true, true],
+            locate: false, asked: false, place: FALLBACK.0.into(), cc: FALLBACK.1.into(), lat: FALLBACK.2, lon: FALLBACK.3,
+            method: 0, school: 0, adjust: [0; 6], hijri: 0, azan: true, alert: [true, false, true, true, true, true], sound: true, low: true,
+            font: 0, clock_col: 0, date_col: 0, accent: 0, h24: false, secs: false,
+            by_mem: true, x: i32::MIN, y: 80, h: 790,
+        }
+    }
+}
 
 fn local() -> PathBuf { PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())) }
-fn file() -> PathBuf { local().join("SidebarDock").join("settings.ini") }
-/// Before the rename the program was called Gads; its settings are picked up once.
-fn old_file() -> PathBuf { local().join("Gads").join("settings.ini") }
+/// Settings live in the user's own folder, not in AppData, so they outlast an uninstall (the Store clears an app's
+/// AppData when it's removed) and a reinstall picks up where the user left off. "Reset settings" deletes them.
+pub fn file() -> PathBuf { PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| ".".into())).join(".sidebardock").join("settings.ini") }
+/// Earlier homes of the settings file: version 0.4-0.5, then Gads. Each is moved over once.
+fn old_files() -> [PathBuf; 2] { [local().join("SidebarDock").join("settings.ini"), local().join("Gads").join("settings.ini")] }
 impl Cfg {
     pub fn load() -> Self {
         let mut c = Cfg::default();
-        // A first run starts from what is usual where the user lives; anything saved overrides it.
-        let home = country();
-        (c.method, c.school) = crate::prayer::regional(&home);
-        if let Some(t) = crate::places::in_country(&home).first() { c.set_city(t); }
-        let text = std::fs::read_to_string(file()).or_else(|_| std::fs::read_to_string(old_file())).unwrap_or_default();
+        // Method and madhab start from what is usual where the user lives; anything saved overrides them.
+        (c.method, c.school) = crate::prayer::regional(&country());
+        let mut from_old = false;
+        let text = std::fs::read_to_string(file()).ok().or_else(|| { from_old = true; old_files().iter().find_map(|f| std::fs::read_to_string(f).ok()) }).unwrap_or_default();
         for l in text.lines() {
             let Some((k, v)) = l.split_once('=') else { continue };
             let f = v.trim().parse::<f64>();
@@ -48,29 +69,33 @@ impl Cfg {
             }
             let Ok(n) = v.trim().parse::<i32>() else { continue };
             let b = n != 0;
+            let pick = |len: usize| n.clamp(0, len as i32 - 1) as usize;
             match k.trim() {
                 "mode" => c.mode = match n { 1 => Mode::Desktop, 2 => Mode::Window, _ => Mode::Pinned },
                 "look" => c.look = match n { 0 => Look::Solid, 2 => Look::Clear, _ => Look::Frosted }, "tint" => c.tint = n.clamp(0, 2),
                 "right" => c.right = b, "monitor" => c.monitor = n,
                 "show" => for i in 0..7 { c.show[i] = n >> i & 1 == 1 },
                 "city" => { // versions up to 0.4 saved a place in a fixed list of 12
-                    let o = crate::prayer::OLD_CITIES[n.clamp(0, 11) as usize];
+                    let o = crate::prayer::OLD_CITIES[pick(12)];
                     (c.place, c.cc, c.lat, c.lon) = (o.0.into(), o.1.into(), o.2, o.3);
+                    c.asked = true;
                 }
-                "locate" => c.locate = b,
-                "method" => c.method = n.clamp(0, crate::prayer::METHODS.len() as i32 - 1) as usize,
+                "locate" => c.locate = b, "asked" => c.asked = b,
+                "method" => c.method = pick(crate::prayer::METHODS.len()),
                 "hanafi" => c.school = if b { 0 } else { 1 }, // older settings files
-                "school" => c.school = n.clamp(0, crate::prayer::SCHOOLS.len() as i32 - 1) as usize, "hijri" => c.hijri = n.clamp(-2, 2), "azan" => c.azan = b, "sound" => c.sound = b,
+                "school" => c.school = pick(crate::prayer::SCHOOLS.len()), "hijri" => c.hijri = n.clamp(-2, 2), "azan" => c.azan = b, "sound" => c.sound = b,
                 "alerts" => for i in 0..6 { c.alert[i] = n >> i & 1 == 1 },
+                "font" => c.font = pick(FONTS.len()), "clock_col" => c.clock_col = pick(COLORS.len()), "date_col" => c.date_col = pick(COLORS.len()),
+                "accent" => c.accent = pick(ACCENTS.len()), "h24" => c.h24 = b, "secs" => c.secs = b,
                 "low" => c.low = b, "by_mem" => c.by_mem = b,
                 "x" => c.x = n, "y" => c.y = n, "h" => c.h = n.clamp(300, 4000), _ => {}
             }
         }
-        // Moved from the old Gads folder: write it under the new name and drop the old copy.
-        if old_file().exists() {
-            if !file().exists() { c.save(); }
-            let _ = std::fs::remove_file(old_file());
-            let _ = std::fs::remove_dir(old_file().parent().unwrap());
+        // A place saved by version 0.5 counts as already chosen, so nobody is asked again after updating.
+        if text.contains("place=") && !text.contains("asked=") { c.asked = true; }
+        if from_old && !text.is_empty() { c.save(); }
+        if file().exists() {
+            for f in old_files() { if f.exists() { let _ = std::fs::remove_file(&f); let _ = std::fs::remove_dir(f.parent().unwrap()); } }
         }
         c
     }
@@ -82,12 +107,26 @@ impl Cfg {
     pub fn save(&self) {
         let show = (0..7).fold(0, |a, i| a | (self.show[i] as i32) << i);
         let alerts = (0..6).fold(0, |a, i| a | (self.alert[i] as i32) << i);
-        let s = format!("alerts={alerts}\nsound={}\nmode={}\nlook={}\ntint={}\nright={}\nmonitor={}\nshow={show}\nlocate={}\nplace={}\ncc={}\nlat={:.4}\nlon={:.4}\nmethod={}\nschool={}\nadjust={}\nhijri={}\nazan={}\nlow={}\nby_mem={}\nx={}\ny={}\nh={}\n", self.sound as i32, self.mode as i32, self.look as i32, self.tint, self.right as i32, self.monitor, self.locate as i32, self.place, self.cc, self.lat, self.lon, self.method, self.school, self.adjust.map(|x| x.to_string()).join(","), self.hijri, self.azan as i32, self.low as i32, self.by_mem as i32, self.x, self.y, self.h);
+        let s = format!(
+            "alerts={alerts}\nsound={}\nmode={}\nlook={}\ntint={}\nright={}\nmonitor={}\nshow={show}\nlocate={}\nasked={}\nplace={}\ncc={}\nlat={:.4}\nlon={:.4}\nmethod={}\nschool={}\nadjust={}\nhijri={}\nazan={}\nlow={}\nfont={}\nclock_col={}\ndate_col={}\naccent={}\nh24={}\nsecs={}\nby_mem={}\nx={}\ny={}\nh={}\n",
+            self.sound as i32, self.mode as i32, self.look as i32, self.tint, self.right as i32, self.monitor, self.locate as i32, self.asked as i32, self.place, self.cc, self.lat, self.lon,
+            self.method, self.school, self.adjust.map(|x| x.to_string()).join(","), self.hijri, self.azan as i32, self.low as i32,
+            self.font, self.clock_col, self.date_col, self.accent, self.h24 as i32, self.secs as i32, self.by_mem as i32, self.x, self.y, self.h);
         let f = file();
         if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
         let _ = std::fs::write(f, s);
     }
 }
+/// Deletes the settings file, so the next start is a fresh one.
+pub fn reset_settings() { let _ = std::fs::remove_file(file()); let _ = std::fs::remove_dir(file().parent().unwrap()); }
+
+/// Typefaces for the dock's text. The first is built in; the rest come with Windows.
+pub const FONTS: [&str; 6] = ["Geist", "Segoe UI Variable Display", "Bahnschrift", "Cascadia Mono", "Georgia", "Consolas"];
+pub const FONT_NAMES: [&str; 6] = ["Geist (built in)", "Segoe UI", "Bahnschrift", "Cascadia Mono", "Georgia", "Consolas"];
+/// Colours for the time and the date.
+pub const COLORS: [(&str, u32); 7] = [("White", 0xFFF3F6F9), ("Blue", 0xFF7DB9FF), ("Teal", 0xFF5ED6AE), ("Gold", 0xFFF5C451), ("Rose", 0xFFFF8FA3), ("Violet", 0xFFC0A8FF), ("Silver", 0xFFAAB4C0)];
+/// Accent for bars, charts, switches and highlights.
+pub const ACCENTS: [(&str, u32); 6] = [("Blue", 0xFF4F9EF5), ("Teal", 0xFF35B88F), ("Violet", 0xFF9B7BF7), ("Amber", 0xFFE8A317), ("Rose", 0xFFE8607A), ("Green", 0xFF56B84A)];
 
 /// Two-letter country from the Windows region setting, such as "PK".
 pub fn country() -> String {
@@ -153,7 +192,6 @@ pub fn remove_old() {
     let old = local().join("Programs").join("Gads");
     let _ = std::fs::remove_file(old.join("Gads.exe"));
     let _ = std::fs::remove_dir(&old);
-    if file().exists() { let _ = std::fs::remove_file(old_file()); let _ = std::fs::remove_dir(old_file().parent().unwrap()); }
 }
 pub fn had_old() -> bool { local().join("Programs").join("Gads").join("Gads.exe").exists() }
 /// Per-user install: no administrator prompt. Returns the installed program's path.
@@ -179,8 +217,7 @@ pub fn uninstall() {
     set_autostart(false);
     unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, UNINST); }
     let _ = std::fs::remove_file(link());
-    let _ = std::fs::remove_file(file());
-    let _ = std::fs::remove_dir(file().parent().unwrap());
+    // Settings are kept on purpose, so a reinstall restores them. "Reset settings" in the dock removes them.
     // A running program can't delete itself, so a hidden command removes just these two paths after we exit.
     use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("cmd").raw_arg(format!("/c ping -n 3 127.0.0.1 >nul & del \"{}\" & rmdir \"{}\"", installed_exe().display(), install_dir().display())).creation_flags(0x08000000).current_dir(std::env::temp_dir()).spawn();

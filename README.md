@@ -33,6 +33,10 @@ Drag the dock by its clock to pull it off an edge. Drop it at an outer edge of y
 
 Choose **Solid**, **Frosted** (blurred glass) or **Clear**. Frosted and Clear have light, medium and dark tints.
 
+### Clock and text
+
+Pick colours for the time and the date, an accent colour for charts, bars and switches, and a font: Geist (built in), Segoe UI, Bahnschrift, Cascadia Mono, Georgia or Consolas. The clock can be 12- or 24-hour and can show seconds.
+
 ## Install
 
 1. Download `SidebarDock.exe` from the [latest release](https://github.com/SaqibZafar/sidebar-dock/releases/latest).
@@ -61,6 +65,7 @@ Ending an app closes all of its processes immediately, so unsaved work in it is 
 
 Times are calculated on your PC, with no internet connection.
 
+- **Off until you want it:** prayer times start off. The first time you turn them on, Windows asks once for your location. Refuse and it uses New York City until you pick your city.
 - **Location:** choose a country and city from 34,000 cities worldwide (every city of 15,000 people or more), or turn on **Detect location** to use Windows location services. Detection runs when you turn it on and every 3 hours after; your position stays on your PC.
 - **Methods:** 18 in all: Karachi, Muslim World League, North America (ISNA), Egypt, Umm al-Qura, Gulf region, Dubai, Kuwait, Qatar, Singapore, Malaysia (JAKIM), Indonesia (Kemenag), Turkey (Diyanet), France (UOIF), Russia, Moonsighting Committee, Tehran and Jafari (Qum).
 - **Madhab:** Hanafi, Shafi'i, Maliki, Hanbali or Jafari (Shia). Hanafi sets Asr when a shadow is twice an object's height; the others when it equals the height. Choosing Jafari switches to a Shia method, and choosing a Shia method switches the madhab to Jafari.
@@ -93,7 +98,7 @@ Most readings update every second or two. Sampling and drawing stop while a full
 
 ## Privacy
 
-Sidebar Dock has no telemetry and no accounts. It connects to the internet only when you click **Show public IP**, which asks [api.ipify.org](https://www.ipify.org) for your address. Settings are stored in `%LOCALAPPDATA%\SidebarDock\settings.ini`. If you turn on **Detect location**, your position comes from Windows and stays on your PC. See the full [privacy policy](PRIVACY.md).
+Sidebar Dock has no telemetry and no accounts. It connects to the internet only when you click **Show public IP**, which asks [api.ipify.org](https://www.ipify.org) for your address. Settings are stored in `%USERPROFILE%\.sidebardock\settings.ini` and are kept after uninstalling, so a reinstall restores them. **Reset settings** deletes them. If you turn on **Detect location**, your position comes from Windows and stays on your PC. See the full [privacy policy](PRIVACY.md).
 
 ## Build from source
 

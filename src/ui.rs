@@ -2,11 +2,11 @@
 use crate::data::{protected, Hist};
 use crate::gfx::*;
 use crate::prayer;
-use crate::sys::{describe, Look, Mode, SECTIONS};
+use crate::sys::{describe, Look, Mode, ACCENTS, COLORS, FONTS, FONT_NAMES, SECTIONS};
 use crate::{App, Note};
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Country, Locate(bool), Relocate, LocSettings, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
+pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Country, Locate(bool), Relocate, LocSettings, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Font, ClockCol(usize), DateCol(usize), Accent(usize), H24, Secs, ResetSettings, Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
 
 pub const WIDTH: f32 = 320.0;
 pub const HEAD: f32 = 80.0;
@@ -26,7 +26,6 @@ const ROW: f32 = 25.0;
 
 const INK: Argb = 0xFFF3F6F9;
 const TRACK: Argb = 0x1CFFFFFF;
-const BLUE: Argb = 0xFF4F9EF5;
 const VIOLET: Argb = 0xFFA78BFA;
 const TEAL: Argb = 0xFF35B88F;
 const AMBER: Argb = 0xFFF0B429;
@@ -46,6 +45,15 @@ fn span(m: f64) -> String {
 }
 
 impl App {
+    /// A time of day in the chosen clock style, without AM/PM: "3:25" or "15:25".
+    pub fn hm(&self, m: f64) -> String {
+        if self.cfg.h24 { let m = (m as i64).rem_euclid(1440); format!("{:02}:{:02}", m / 60, m % 60) } else { prayer::clock(m) }
+    }
+    /// The same with AM/PM where the clock uses it: "3:25 PM" or "15:25".
+    pub fn hm_full(&self, m: f64) -> String {
+        if self.cfg.h24 { self.hm(m) } else { format!("{} {}", prayer::clock(m), if (m as i64).rem_euclid(1440) < 720 { "AM" } else { "PM" }) }
+    }
+    fn link(&self) -> Argb { mix(self.blue, 0xFFFFFFFF, 0.45) }
     fn zone(&mut self, x: f32, y: f32, w: f32, h: f32, a: Act) -> bool {
         let hot = self.hover.as_ref() == Some(&a);
         self.zones.push((x, y, w, h, a));
@@ -70,6 +78,8 @@ impl App {
     pub fn paint(&mut self, h: f32) {
         self.zones.clear();
         self.cards.clear();
+        self.blue = ACCENTS[self.cfg.accent].1;
+        self.g.set_family(FONTS[self.cfg.font]);
         let glass = self.cfg.look != Look::Solid;
         (self.ink2, self.dim) = if glass { (0xFFC6D0DB, 0xFF9DA9B7) } else { (0xFFA9B4C1, 0xFF7C8897) };
         self.g.shadow = glass && (self.cfg.look == Look::Clear || self.cfg.tint == 0);
@@ -89,20 +99,25 @@ impl App {
         self.g.unclip();
         if self.snap {
             self.g.fill(0.0, 0.0, WIDTH, h, 12.0, 0x334F9EF5);
-            self.g.stroke(0.0, 0.0, WIDTH, h, 12.0, BLUE, 2.0);
-            self.g.fill(70.0, h / 2.0 - 18.0, 180.0, 36.0, 18.0, BLUE);
+            self.g.stroke(0.0, 0.0, WIDTH, h, 12.0, self.blue, 2.0);
+            self.g.fill(70.0, h / 2.0 - 18.0, 180.0, 36.0, 18.0, self.blue);
             self.g.text("Release to pin here", 70.0, h / 2.0 - 18.0, 180.0, 36.0, VALUE, 600, 0xFF08121F, Al::C);
         }
     }
 
     fn header(&mut self) {
-        let t = prayer::clock(self.now);
+        let t = self.hm(self.now);
+        let col = COLORS[self.cfg.clock_col].1;
         let tw = self.g.width(&t, CLOCK, 500);
-        self.g.text(&t, 16.0, 6.0, tw + 6.0, 64.0, CLOCK, 500, INK, Al::L);
-        self.g.text(if self.now < 720.0 { "AM" } else { "PM" }, 16.0 + tw + 4.0, 43.0, 26.0, 18.0, BODY, 500, self.ink2, Al::L);
+        self.g.text(&t, 16.0, 6.0, tw + 6.0, 64.0, CLOCK, 500, col, Al::L);
+        if self.cfg.secs {
+            let s = ((self.now * 60.0).floor() as i64).rem_euclid(60);
+            self.g.text(&format!("{s:02}"), 16.0 + tw + 4.0, 23.0, 26.0, 18.0, BODY, 600, alpha(col, 0.8), Al::L);
+        }
+        if !self.cfg.h24 { self.g.text(if self.now < 720.0 { "AM" } else { "PM" }, 16.0 + tw + 4.0, 43.0, 26.0, 18.0, BODY, 500, self.ink2, Al::L); }
         let (d, hj) = (self.date_text.clone(), prayer::hijri(self.date, self.cfg.hijri));
         let (dx, dw) = (WIDTH - 134.0, 116.0);
-        self.g.text(&d, dx, 37.0, dw, 17.0, BODY, 600, INK, Al::R);
+        self.g.text(&d, dx, 37.0, dw, 17.0, BODY, 600, COLORS[self.cfg.date_col].1, Al::R);
         self.g.text(&hj, dx, 53.0, dw, 16.0, META, 400, self.ink2, Al::R);
         let m = match self.cfg.mode { Mode::Pinned => '\u{E718}', Mode::Desktop => '\u{E7F4}', Mode::Window => '\u{E8A7}' };
         for (i, (c, a)) in [(m, Act::Menu), (if self.settings { '\u{E711}' } else { '\u{E713}' }, Act::Settings)].into_iter().enumerate() {
@@ -154,7 +169,7 @@ impl App {
         self.g.grad(X, y, W, h, 10.0, alpha(mix(a.1, b.1, t), o), alpha(mix(a.2, b.2, t), o), false);
         self.g.stroke(X, y, W, h, 10.0, 0x1CFFFFFF, 1.0);
         self.g.text(&format!("{} in {}", prayer::NAMES[i], span(left)), IX, y + 9.0, 182.0, 24.0, TITLE, 600, INK, Al::L);
-        self.g.text(&format!("Azan {} {}, {}", prayer::clock(at), if at < 720.0 { "AM" } else { "PM" }, self.cfg.place), IX, y + 33.0, 170.0, 16.0, META, 400, 0xDDFFFFFF, Al::L);
+        self.g.text(&format!("Azan {}, {}", self.hm_full(at), self.cfg.place), IX, y + 33.0, 170.0, 16.0, META, 400, 0xDDFFFFFF, Al::L);
         // Sun path
         let (ax, aw, ay) = (IX + 184.0, IW - 184.0, y + 32.0);
         let half = ((p[4] - p[1]) / 1440.0 * std::f64::consts::PI).cos();
@@ -174,7 +189,7 @@ impl App {
             if on { self.g.fill(x, y + 60.0, cw, 39.0, 7.0, 0xFFFFFFFF); }
             let past = nx.is_some() && p[j] < now;
             self.g.text(prayer::NAMES[j], x, y + 63.0, cw, 15.0, META, if on { 600 } else { 400 }, if on { 0xFF2A3058 } else { 0xDDFFFFFF }, Al::C);
-            self.g.text(&prayer::clock(p[j]), x, y + 78.0, cw, 18.0, VALUE, 600, if on { 0xFF151B3D } else if past { 0xC8FFFFFF } else { INK }, Al::C);
+            self.g.text(&self.hm(p[j]), x, y + 78.0, cw, 18.0, VALUE, 600, if on { 0xFF151B3D } else if past { 0xC8FFFFFF } else { INK }, Al::C);
         }
     }
 
@@ -188,7 +203,7 @@ impl App {
         self.g.text(&name, cx, y + 9.0, cw, 16.0, META, 400, self.ink2, Al::R);
         let max = self.d.cpu_h.iter().cloned().fold(12.0, f32::max);
         self.g.fill(cx, y + 56.0, cw, 1.0, 0.0, TRACK);
-        self.spark(&self.d.cpu_h, cx, y + 56.0, cw, 27.0, max, BLUE, true);
+        self.spark(&self.d.cpu_h, cx, y + 56.0, cw, 27.0, max, self.blue, true);
         let n = self.d.cores.len().max(1);
         let bw = (cw + 2.5) / n as f32;
         for i in 0..self.d.cores.len() {
@@ -196,7 +211,7 @@ impl App {
             let (x, w) = (cx + i as f32 * bw, (bw - 2.5).max(1.0));
             self.g.fill(x, y + 62.0, w, 20.0, 2.0, TRACK);
             let f = (q / 100.0 * 20.0).max(1.5);
-            self.g.fill(x, y + 82.0 - f, w, f, 2.0, if q > 85.0 { AMBER } else { BLUE });
+            self.g.fill(x, y + 82.0 - f, w, f, 2.0, if q > 85.0 { AMBER } else { self.blue });
         }
         let (mx, my) = self.mouse;
         if my > y + 58.0 && my < y + h && mx >= cx && mx < cx + cw {
@@ -241,7 +256,7 @@ impl App {
             let tw = self.g.width(l, META, 600);
             let hot = self.zone(r - tw - 14.0, y + 5.0, tw + 20.0, 22.0, Act::Sort(by));
             self.g.text(l, r - 70.0, y + 8.0, 70.0, 18.0, META, 600, if on || hot { INK } else { self.ink2 }, Al::R);
-            if on { self.g.fill(r - tw, y + 25.0, tw, 2.0, 1.0, if by { VIOLET } else { BLUE }); }
+            if on { self.g.fill(r - tw, y + 25.0, tw, 2.0, 1.0, if by { VIOLET } else { self.blue }); }
         }
         let (top, lh) = (y + 30.0, h - 36.0);
         let row = lh / (lh / ROW).floor().max(1.0); // stretch rows slightly so the last one is never cut off
@@ -282,7 +297,7 @@ impl App {
             let (mx, my) = self.mouse;
             let over = my >= zt && my < zb && mx > X && mx < X + W;
             let share = if by_mem { g.mem as f32 } else { g.cpu } / peak;
-            self.g.fill(X + 5.0, ry + 1.0, (W - 36.0) * share, row - 2.0, 5.0, alpha(if by_mem { VIOLET } else { BLUE }, 0.14));
+            self.g.fill(X + 5.0, ry + 1.0, (W - 36.0) * share, row - 2.0, 5.0, alpha(if by_mem { VIOLET } else { self.blue }, 0.14));
             if over { self.g.fill(X + 5.0, ry + 1.0, W - 10.0, row - 2.0, 5.0, 0x12FFFFFF); }
             match icon { Some(b) => self.g.image(&b, IX, ry + (row - 16.0) / 2.0, 16.0), None => self.g.icon('\u{E950}', IX, ry, 16.0, row, 13.0, self.dim) }
             let many = if g.pids.len() > 1 { g.pids.len().to_string() } else { String::new() };
@@ -312,27 +327,27 @@ impl App {
         self.g.text("Network", IX, y + 8.0, 90.0, 16.0, BODY, 600, INK, Al::L);
         if !self.d.online { self.g.text("No connection", IX + 100.0, y + 8.0, IW - 100.0, 16.0, META, 600, AMBER, Al::R); }
         else { self.g.text(&format!("{} down, {} up", bytes(sess.0), bytes(sess.1)), IX + 80.0, y + 8.0, IW - 80.0, 16.0, META, 400, self.ink2, Al::R); }
-        for (i, (c, col, r)) in [('\u{E74B}', BLUE, dn), ('\u{E74A}', TEAL, up)].into_iter().enumerate() {
+        for (i, (c, col, r)) in [('\u{E74B}', self.blue, dn), ('\u{E74A}', TEAL, up)].into_iter().enumerate() {
             let ry = y + 27.0 + i as f32 * 20.0;
             self.g.icon(c, IX - 1.0, ry, 14.0, 20.0, 11.0, col);
             self.g.text(&rate(r), IX + 18.0, ry, 80.0, 20.0, VALUE, 600, INK, Al::L);
         }
         let (cx, cw, b) = (IX + 104.0, IW - 104.0, y + 47.0);
         let max = self.d.dh.iter().chain(&self.d.uh).cloned().fold(32768.0, f32::max);
-        self.spark(&self.d.dh, cx, b, cw, 18.0, max, BLUE, true);
+        self.spark(&self.d.dh, cx, b, cw, 18.0, max, self.blue, true);
         self.spark(&self.d.uh, cx, b, cw, 18.0, max, TEAL, false);
         self.g.fill(cx, b - 0.5, cw, 1.0, 0.0, 0xFF3A4552);
         self.g.text(&ip, IX, y + 70.0, 130.0, 16.0, META, 400, self.ink2, Al::L);
         let t = match (&self.public_ip, self.ip_busy) { (_, true) => "Looking up\u{2026}".to_string(), (Some(s), _) => s.clone(), _ => "Show public IP".to_string() };
         let tw = self.g.width(&t, META, 600);
         let hot = self.zone(IX + IW - tw - 6.0, y + 67.0, tw + 10.0, 22.0, Act::PublicIp);
-        self.g.text(&t, IX + 120.0, y + 70.0, IW - 120.0, 16.0, META, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
+        self.g.text(&t, IX + 120.0, y + 70.0, IW - 120.0, 16.0, META, 600, if hot { INK } else { self.link() }, Al::R);
     }
 
     fn disks(&mut self, y: f32, h: f32) {
         self.card(y, h);
         self.g.text("Drives", IX, y + 8.0, 80.0, 16.0, BODY, 600, INK, Al::L);
-        for (l, c, r) in [("Read", BLUE, IW - 48.0), ("Write", TEAL, IW)] {
+        for (l, c, r) in [("Read", self.blue, IW - 48.0), ("Write", TEAL, IW)] {
             let w = self.g.width(l, META, 400);
             self.g.text(l, IX + r - w - 2.0, y + 8.0, w + 2.0, 16.0, META, 400, self.ink2, Al::R);
             self.g.dot(IX + r - w - 7.0, y + 16.5, 3.0, c);
@@ -349,9 +364,9 @@ impl App {
             self.g.fill(IX, ry + 21.0, 100.0, 5.0, 2.5, TRACK);
             self.g.fill(IX, ry + 21.0, 100.0 * (1.0 - free), 5.0, 2.5, if low { AMBER } else { 0xFF7F8FA3 });
             self.g.fill(IX + 112.0, ry + 27.0, 88.0, 1.0, 0.0, TRACK);
-            self.spark(&self.d.drives[i].rh, IX + 112.0, ry + 27.0, 88.0, 24.0, max, BLUE, true);
+            self.spark(&self.d.drives[i].rh, IX + 112.0, ry + 27.0, 88.0, 24.0, max, self.blue, true);
             self.spark(&self.d.drives[i].wh, IX + 112.0, ry + 27.0, 88.0, 24.0, max, TEAL, true);
-            for (j, (q, c)) in [(r, BLUE), (w, TEAL)].into_iter().enumerate() {
+            for (j, (q, c)) in [(r, self.blue), (w, TEAL)].into_iter().enumerate() {
                 let busy = q > 1024.0;
                 self.g.text(&rate(q), IX + 206.0, ry - 1.0 + j as f32 * 15.0, IW - 206.0, 16.0, META, if busy { 600 } else { 400 }, if busy { INK } else { self.dim }, Al::R);
                 if busy { self.g.dot(IX + 207.0, ry + 7.5 + j as f32 * 15.0, 2.0, c); }
@@ -379,14 +394,36 @@ impl App {
         self.seg(y + 30.0, &[("Solid", Act::Look(Look::Solid), !glass), ("Frosted", Act::Look(Look::Frosted), c.look == Look::Frosted), ("Clear", Act::Look(Look::Clear), c.look == Look::Clear)], IX, IW);
         if glass { self.seg(y + 64.0, &[("Light tint", Act::Tint(0), c.tint == 0), ("Medium", Act::Tint(1), c.tint == 1), ("Dark", Act::Tint(2), c.tint == 2)], IX, IW); }
         y += ah + GAP;
+        // Clock and text: typeface, colours and clock style.
+        let th = 220.0;
+        self.card(y, th);
+        self.title("Clock and text", y);
+        self.pick("Font", FONT_NAMES[c.font], y + 29.0, Act::Font);
+        for (k, (label, cur)) in [("Time colour", c.clock_col), ("Date colour", c.date_col), ("Accent", c.accent)].into_iter().enumerate() {
+            let ry = y + 62.0 + k as f32 * 30.0;
+            self.g.text(label, IX, ry, 100.0, 26.0, BODY, 400, INK, Al::L);
+            let colors: Vec<Argb> = if k == 2 { ACCENTS.iter().map(|a| a.1).collect() } else { COLORS.iter().map(|a| a.1).collect() };
+            let n = colors.len();
+            for (i, col) in colors.into_iter().enumerate() {
+                let cx = IX + IW - 11.0 - (n - 1 - i) as f32 * 26.0;
+                let act = match k { 0 => Act::ClockCol(i), 1 => Act::DateCol(i), _ => Act::Accent(i) };
+                let hot = self.zone(cx - 12.0, ry, 24.0, 26.0, act);
+                if i == cur { self.g.dot(cx, ry + 13.0, 11.0, 0xDDFFFFFF); self.g.dot(cx, ry + 13.0, 9.0, 0xFF0E1218); }
+                else if hot { self.g.dot(cx, ry + 13.0, 10.5, 0x55FFFFFF); }
+                self.g.dot(cx, ry + 13.0, 7.5, col);
+            }
+        }
+        self.toggle("24-hour clock", c.h24, y + 154.0, Act::H24);
+        self.toggle("Show seconds", c.secs, y + 184.0, Act::Secs);
+        y += th + GAP;
         self.card(y, 156.0);
         self.title("Sections", y);
         for i in 0..7 {
             let (bx, by, bw) = (IX + (i % 2) as f32 * (IW / 2.0 + 3.0), y + 30.0 + (i / 2) as f32 * 30.0, IW / 2.0 - 3.0);
             let hot = self.zone(bx, by, bw, 26.0, Act::Section(i));
             let on = c.show[i];
-            self.g.fill(bx, by, bw, 26.0, 6.0, if on { 0x554F9EF5 } else if hot { 0x22FFFFFF } else { 0x14FFFFFF });
-            self.g.icon(if on { '\u{E73E}' } else { '\u{E710}' }, bx + 6.0, by, 16.0, 26.0, 11.0, if on { 0xFF8FC3FF } else { self.ink2 });
+            self.g.fill(bx, by, bw, 26.0, 6.0, if on { alpha(self.blue, 0.33) } else if hot { 0x22FFFFFF } else { 0x14FFFFFF });
+            self.g.icon(if on { '\u{E73E}' } else { '\u{E710}' }, bx + 6.0, by, 16.0, 26.0, 11.0, if on { self.link() } else { self.ink2 });
             self.g.text(SECTIONS[i], bx + 28.0, by, bw - 30.0, 25.0, BODY, if on { 600 } else { 400 }, if on { INK } else { self.ink2 }, Al::L);
         }
         y += 156.0 + GAP;
@@ -408,7 +445,7 @@ impl App {
             let (label, act) = if self.loc_err.is_some() { ("Windows settings", Act::LocSettings) } else { ("Update now", Act::Relocate) };
             let tw = self.g.width(label, META, 600);
             let hot = self.zone(IX + IW - tw - 6.0, y + 96.0, tw + 6.0, 22.0, act);
-            self.g.text(label, IX + IW - tw - 6.0, y + 93.0, tw + 6.0, 28.0, META, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
+            self.g.text(label, IX + IW - tw - 6.0, y + 93.0, tw + 6.0, 28.0, META, 600, if hot { INK } else { self.link() }, Al::R);
         }
         let z = y + 64.0;
         self.pick("Madhab", prayer::SCHOOLS[c.school], z + 60.0, Act::School);
@@ -428,13 +465,13 @@ impl App {
         self.g.text("Adjust each time", IX, z + 182.0, 150.0, 18.0, BODY, 600, INK, Al::L);
         if c.adjust.iter().any(|&x| x != 0) {
             let hot = self.zone(IX + IW - 60.0, z + 180.0, 60.0, 22.0, Act::ResetAdjust);
-            self.g.text("Reset", IX + IW - 60.0, z + 182.0, 60.0, 18.0, META, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
+            self.g.text("Reset", IX + IW - 60.0, z + 182.0, 60.0, 18.0, META, 600, if hot { INK } else { self.link() }, Al::R);
         } else { self.g.text("minutes", IX + IW - 80.0, z + 182.0, 80.0, 18.0, META, 400, self.ink2, Al::R); }
         for i in 0..6 {
             let ry = z + 206.0 + i as f32 * 28.0;
             let t = self.prayers[i];
             self.g.text(prayer::NAMES[i], IX, ry, 80.0, 26.0, BODY, 400, INK, Al::L);
-            self.g.text(&format!("{} {}", prayer::clock(t), if t < 720.0 { "AM" } else { "PM" }), IX + 80.0, ry, 80.0, 26.0, META, 400, self.ink2, Al::L);
+            self.g.text(&self.hm_full(t), IX + 80.0, ry, 80.0, 26.0, META, 400, self.ink2, Al::L);
             let d = c.adjust[i];
             let v = if d == 0 { "0".to_string() } else if d > 0 { format!("+{d}") } else { format!("\u{2212}{}", -d) };
             self.g.text(&v, IX + IW - 60.0, ry, 34.0, 26.0, BODY, 600, if d == 0 { self.ink2 } else { INK }, Al::C);
@@ -456,15 +493,15 @@ impl App {
             let hot = self.zone(bx, by, cw, 26.0, Act::Alert(i));
             let on = c.alert[i];
             let live = on && c.azan;
-            self.g.fill(bx, by, cw, 26.0, 6.0, if live { 0x554F9EF5 } else if on { 0x2A4F9EF5 } else if hot { 0x22FFFFFF } else { 0x14FFFFFF });
-            self.g.icon(if on { '\u{E73E}' } else { '\u{E710}' }, bx + 4.0, by, 16.0, 26.0, 10.0, if live { 0xFF8FC3FF } else { self.ink2 });
+            self.g.fill(bx, by, cw, 26.0, 6.0, if live { alpha(self.blue, 0.33) } else if on { alpha(self.blue, 0.16) } else if hot { 0x22FFFFFF } else { 0x14FFFFFF });
+            self.g.icon(if on { '\u{E73E}' } else { '\u{E710}' }, bx + 4.0, by, 16.0, 26.0, 10.0, if live { self.link() } else { self.ink2 });
             self.g.text(prayer::NAMES[i], bx + 22.0, by, cw - 24.0, 25.0, BODY, if on { 600 } else { 400 }, if live { INK } else { self.ink2 }, Al::L);
         }
         self.toggle("Play a sound", c.sound, y + 123.0, Act::Sound);
         self.toggle("When a drive has under 10% free", c.low, y + 153.0, Act::Low);
         self.button("Show a test notification", IX, y + 189.0, IW, Act::TestNote, 0x1CFFFFFF);
         y += nh + GAP;
-        let ih = if inst { 100.0 } else { 120.0 };
+        let ih = if inst { 134.0 } else { 154.0 };
         self.card(y, ih);
         self.title("App", y);
         if inst {
@@ -479,6 +516,7 @@ impl App {
             self.button("Install on this PC", IX, y + 49.0, IW, Act::Install, 0xFF2868B0);
             self.button("Quit", IX, y + 82.0, IW, Act::Quit, 0x1CFFFFFF);
         }
+        self.button("Reset settings", IX, y + ih - 38.0, IW, Act::ResetSettings, 0x1CFFFFFF);
         y += ih + GAP + 2.0;
         self.page_max = (y - top - (h - HEAD)).max(0.0);
         self.page_scroll = self.page_scroll.min(self.page_max);
@@ -518,14 +556,14 @@ impl App {
     fn pick(&mut self, l: &str, val: &str, y: f32, a: Act) {
         let hot = self.zone(IX + 90.0, y, IW - 90.0, 28.0, a);
         self.g.text(l, IX, y, 90.0, 28.0, BODY, 400, INK, Al::L);
-        self.g.text(val, IX + 90.0, y, IW - 90.0 - 18.0, 28.0, BODY, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
+        self.g.text(val, IX + 90.0, y, IW - 90.0 - 18.0, 28.0, BODY, 600, if hot { INK } else { self.link() }, Al::R);
         self.g.icon('\u{E70D}', IX + IW - 14.0, y + 1.0, 14.0, 28.0, 9.0, self.ink2);
     }
     fn toggle(&mut self, l: &str, on: bool, y: f32, a: Act) {
         self.zone(IX, y, IW, 28.0, a);
         self.g.text(l, IX, y, IW - 44.0, 28.0, BODY, 400, INK, Al::L);
         let x = IX + IW - 36.0;
-        if on { self.g.fill(x, y + 5.0, 36.0, 18.0, 9.0, BLUE); self.g.dot(x + 27.0, y + 14.0, 6.0, 0xFF08121F); }
+        if on { self.g.fill(x, y + 5.0, 36.0, 18.0, 9.0, self.blue); self.g.dot(x + 27.0, y + 14.0, 6.0, 0xFF08121F); }
         else { self.g.stroke(x, y + 5.0, 36.0, 18.0, 9.0, 0xFF7C8896, 1.0); self.g.dot(x + 9.0, y + 14.0, 5.0, 0xFFB8C2CD); }
     }
 }

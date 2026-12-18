@@ -6,7 +6,7 @@ mod sys;
 mod ui;
 use data::Data;
 use gfx::Gfx;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 use sys::{Cfg, Look, Mode};
 use ui::{Act, HEAD, WIDTH};
@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Media::Audio::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
@@ -28,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_BAR: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_IP: u32 = WM_APP + 3;
+const WM_TEST: u32 = WM_APP + 4;
 const KEEP: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
 
 pub struct App {
@@ -39,6 +41,41 @@ pub struct App {
     pub now: f64, pub date: (i32, i32, i32), pub date_text: String, pub prayers: [f64; 6], pub fajr_next: f64, fake: Option<f64>, last_min: i64,
     bar: bool, covered: bool, snap_to: Option<(i32, bool)>, gen: u32, taskbar_msg: u32, warned: Vec<char>, tracking: bool,
     pub cards: Vec<(f32, f32)>, pub ink2: u32, pub dim: u32, shape: Option<Vec<(i32, i32)>>,
+    toast_hwnd: HWND, queue: VecDeque<Note>, toast: Option<Toast>, tg: Option<Gfx>,
+}
+/// A notification: title, one line of detail, icon, accent colour.
+#[derive(Clone)]
+pub struct Note { pub title: String, pub body: String, pub icon: char, pub accent: u32 }
+/// The notification on screen. It slides up from the bottom edge of its own window, waits, then slides back down.
+struct Toast { note: Note, phase: u8, t: Instant, hover: bool, rect: RECT, s: f32 }
+const SLIDE_IN: f32 = 0.32;
+const SLIDE_OUT: f32 = 0.24;
+const SHOW_FOR: f32 = 5.0;
+pub const TOAST_H: f32 = 84.0;
+
+/// A soft two-note chime, made once in memory so it plays the same whatever sound scheme Windows uses.
+fn chime() -> &'static [u8] {
+    static W: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        let rate = 22050u32;
+        let n = (rate as f32 * 1.6) as usize;
+        let mut pcm = vec![0f32; n];
+        for (start, f) in [(0.0f32, 659.25f32), (0.26, 523.25)] {
+            for i in (start * rate as f32) as usize..n {
+                let t = i as f32 / rate as f32 - start;
+                let env = (t / 0.006).min(1.0) * (-t * 3.4).exp();
+                let w = std::f32::consts::TAU * f * t;
+                pcm[i] += env * (w.sin() + 0.32 * (2.0 * w).sin() * (-t * 4.0).exp() + 0.1 * (3.0 * w).sin() * (-t * 6.0).exp());
+            }
+        }
+        let data: Vec<u8> = pcm.iter().flat_map(|x| (((x * 0.28).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+        let mut w = Vec::with_capacity(data.len() + 44);
+        w.extend(b"RIFF"); w.extend((36 + data.len() as u32).to_le_bytes()); w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes()); w.extend(1u16.to_le_bytes()); w.extend(1u16.to_le_bytes());
+        w.extend(rate.to_le_bytes()); w.extend((rate * 2).to_le_bytes()); w.extend(2u16.to_le_bytes()); w.extend(16u16.to_le_bytes());
+        w.extend(b"data"); w.extend((data.len() as u32).to_le_bytes()); w.extend(data);
+        w
+    })
 }
 
 fn monitors() -> Vec<RECT> {
@@ -65,7 +102,7 @@ impl App {
         let mut a = App {
             hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0),
             confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(),
-            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, cfg,
+            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, cfg,
         };
         a.clock();
         Ok(a)
@@ -99,11 +136,10 @@ impl App {
         self.last_min = m;
         if first { return; }
         if self.cfg.azan && self.cfg.show[0] {
-            for i in [0, 2, 3, 4, 5] {
-                let (n, p) = (prayer::NAMES[i], self.prayers[i] as i64);
-                let t = prayer::clock(p as f64);
-                if m == p - 5 { self.balloon(&format!("{n} in 5 minutes"), &format!("Azan is at {t}.")); }
-                else if m == p { self.balloon(&format!("Time for {n}"), &format!("Azan, {t}.")); }
+            for i in 0..6 {
+                if !self.cfg.alert[i] { continue; }
+                let p = self.prayers[i] as i64;
+                if m == p - 5 { self.prayer_note(i, true) } else if m == p { self.prayer_note(i, false) }
             }
         }
         if self.cfg.low {
@@ -112,10 +148,86 @@ impl App {
                 if d.total > 0 && (d.free as f64) < d.total as f64 * 0.10 && !self.warned.contains(&d.letter) {
                     let (l, f) = (d.letter, ui::bytes(d.free));
                     self.warned.push(l);
-                    self.balloon(&format!("Drive {l}: is nearly full"), &format!("{f} left."));
+                    self.notify(Note { title: format!("Drive {l}: is nearly full"), body: format!("{f} left. Free some space to keep Windows running well."), icon: '\u{EDA2}', accent: 0xFFF0B429 });
                 }
             }
         }
+    }
+    pub fn prayer_note(&mut self, i: usize, before: bool) {
+        let (n, p) = (prayer::NAMES[i], self.prayers[i]);
+        let at = format!("{} {}", prayer::clock(p), if p < 720.0 { "AM" } else { "PM" });
+        let city = prayer::CITIES[self.cfg.city].0;
+        let (title, body) = match (i, before) {
+            (1, true) => ("Sunrise in 5 minutes".to_string(), format!("Fajr time ends at {at}, {city}.")),
+            (1, false) => ("The sun is rising".to_string(), format!("Fajr time has ended, {city}.")),
+            (_, true) => (format!("{n} in 5 minutes"), format!("Azan at {at}, {city}.")),
+            (_, false) => (format!("It is time for {n}"), format!("Azan {at}, {city}.")),
+        };
+        self.notify(Note { title, body, icon: if i == 1 { '\u{E706}' } else { '\u{EA8F}' }, accent: 0xFF4F9EF5 });
+    }
+    pub fn notify(&mut self, n: Note) {
+        self.queue.push_back(n);
+        if self.toast.is_none() { self.next_toast(); }
+    }
+    /// Where the notification goes: over the bottom of the dock, or the bottom-right corner when the dock sits on the desktop.
+    fn next_toast(&mut self) {
+        let Some(note) = self.queue.pop_front() else { return };
+        let (rect, s) = unsafe {
+            if self.cfg.mode == Mode::Desktop {
+                let ms = monitors();
+                let m = ms.get(self.monitor_index(ms.len())).copied().unwrap_or_default();
+                let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let _ = GetMonitorInfoW(MonitorFromRect(&m, MONITOR_DEFAULTTONEAREST), &mut i);
+                let (k, s) = (i.rcWork, scale_at(&m));
+                let (w, h) = ((WIDTH * s).round() as i32, (TOAST_H * s).round() as i32);
+                (RECT { left: k.right - w, top: k.bottom - h, right: k.right, bottom: k.bottom }, s)
+            } else {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(self.hwnd, &mut r);
+                let s = (r.right - r.left) as f32 / WIDTH;
+                (RECT { top: r.bottom - (TOAST_H * s).round() as i32, ..r }, s)
+            }
+        };
+        if self.tg.is_none() { self.tg = Gfx::new().ok(); }
+        self.toast = Some(Toast { note, phase: 0, t: Instant::now(), hover: false, rect, s });
+        if self.cfg.sound { unsafe { let _ = PlaySoundW(PCWSTR(chime().as_ptr() as _), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); } }
+        unsafe {
+            let _ = SetWindowPos(self.toast_hwnd, Some(HWND_TOPMOST), rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetTimer(Some(self.toast_hwnd), 2, 15, None);
+        }
+        self.toast_frame();
+    }
+    fn toast_frame(&mut self) {
+        let Some(t) = self.toast.as_mut() else { return };
+        let e = t.t.elapsed().as_secs_f32();
+        let ease = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3);
+        let (shown, left) = match t.phase {
+            0 if e >= SLIDE_IN => { t.phase = 1; t.t = Instant::now(); unsafe { SetTimer(Some(self.toast_hwnd), 2, 50, None); } (1.0, 1.0) }
+            0 => (ease(e / SLIDE_IN), 1.0),
+            1 if t.hover => { t.t = Instant::now(); (1.0, 1.0) }
+            1 if e >= SHOW_FOR => { t.phase = 2; t.t = Instant::now(); unsafe { SetTimer(Some(self.toast_hwnd), 2, 15, None); } (1.0, 0.0) }
+            1 => (1.0, 1.0 - e / SHOW_FOR),
+            _ if e >= SLIDE_OUT => {
+                self.toast = None;
+                unsafe { let _ = KillTimer(Some(self.toast_hwnd), 2); let _ = ShowWindow(self.toast_hwnd, SW_HIDE); }
+                return self.next_toast();
+            }
+            _ => (1.0 - ease(e / SLIDE_OUT).powf(0.6), 0.0),
+        };
+        let (r, s, note) = (t.rect, t.s, t.note.clone());
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let Some(mut g) = self.tg.take() else { return };
+        std::mem::swap(&mut self.g, &mut g);
+        if self.g.begin(w, h, s).is_ok() { self.paint_toast(&note, h as f32 / s, shown, left); self.g.end(); }
+        std::mem::swap(&mut self.g, &mut g);
+        unsafe {
+            let b = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let _ = UpdateLayeredWindow(self.toast_hwnd, None, None, Some(&SIZE { cx: w, cy: h }), Some(g.dc), Some(&POINT::default()), COLORREF(0), Some(&b), ULW_ALPHA);
+        }
+        self.tg = Some(g);
+    }
+    fn dismiss_toast(&mut self) {
+        if let Some(t) = self.toast.as_mut() { if t.phase < 2 { t.phase = 2; t.t = Instant::now(); unsafe { SetTimer(Some(self.toast_hwnd), 2, 15, None); } } }
     }
     fn tray(&self) -> NOTIFYICONDATAW { NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: 1, ..Default::default() } }
     fn add_tray(&self) {
@@ -128,14 +240,6 @@ impl App {
             n.hIcon = LoadIconW(Some(h.into()), PCWSTR(1 as _)).unwrap_or_default();
             let _ = Shell_NotifyIconW(NIM_ADD, &n);
         }
-    }
-    fn balloon(&self, title: &str, text: &str) {
-        let mut n = self.tray();
-        n.uFlags = NIF_INFO;
-        copy(&mut n.szInfoTitle, title);
-        copy(&mut n.szInfo, text);
-        n.dwInfoFlags = NIIF_USER;
-        unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &n); }
     }
 
     // ---- window ----
@@ -294,6 +398,12 @@ impl App {
             Act::Hanafi(h) => { self.cfg.hanafi = h; self.clock(); }
             Act::Hijri(n) => self.cfg.hijri = (self.cfg.hijri + n).clamp(-2, 2),
             Act::Azan => self.cfg.azan = !self.cfg.azan,
+            Act::Alert(i) => self.cfg.alert[i] = !self.cfg.alert[i],
+            Act::Sound => self.cfg.sound = !self.cfg.sound,
+            Act::TestNote => {
+                let next = (0..6).find(|&i| i != 1 && self.prayers[i] > self.now).unwrap_or(0);
+                self.prayer_note(next, true);
+            }
             Act::Low => self.cfg.low = !self.cfg.low,
             Act::Auto => { sys::set_autostart(!self.auto); self.auto = sys::autostart(); }
             Act::Install => match sys::install() {
@@ -454,8 +564,27 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if a.public_ip.is_none() { a.note = Some(("Could not look up the public IP.".into(), Instant::now())); }
             a.draw();
         }
+        WM_TEST => a.act(Act::TestNote),
         WM_DESTROY => { a.release_edge(); let _ = Shell_NotifyIconW(NIM_DELETE, &a.tray()); PostQuitMessage(0); }
         _ if m == a.taskbar_msg && m != 0 => { a.add_tray(); a.bar = false; a.place(); }
+        _ => return DefWindowProcW(h, m, wp, lp),
+    }
+    LRESULT(0)
+}
+
+unsafe extern "system" fn toast_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut App;
+    if p.is_null() { return DefWindowProcW(h, m, wp, lp); }
+    let a = &mut *p;
+    match m {
+        WM_TIMER => a.toast_frame(),
+        WM_MOUSEMOVE => if let Some(t) = a.toast.as_mut() {
+            if !t.hover { t.hover = true; let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); }
+        },
+        WM_MOUSELEAVE => if let Some(t) = a.toast.as_mut() { t.hover = false; },
+        WM_LBUTTONUP | WM_RBUTTONUP => a.dismiss_toast(),
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR => { SetCursor(LoadCursorW(None, IDC_HAND).ok()); return LRESULT(1); }
         _ => return DefWindowProcW(h, m, wp, lp),
     }
     LRESULT(0)
@@ -517,6 +646,10 @@ fn main() -> Result<()> {
                 }
                 return Ok(());
             }
+            Some("--test-note") => { // shows a sample notification in the running dock
+                if let Ok(h) = FindWindowW(w!("GadsDock"), None) { let _ = PostMessageW(Some(h), WM_TEST, WPARAM(0), LPARAM(0)); }
+                return Ok(());
+            }
             Some("--wait") => Sleep(800), // started by the copy that just installed us
             _ => {}
         }
@@ -526,12 +659,16 @@ fn main() -> Result<()> {
         let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: w!("GadsDock"), hIcon: LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
         RegisterClassW(&class);
         let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("GadsDock"), w!("Gads"), WS_POPUP, 0, 0, 320, 400, None, None, Some(inst.into()), None)?;
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(toast_proc), hInstance: inst.into(), lpszClassName: w!("GadsToast"), ..Default::default() });
+        let toast = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, w!("GadsToast"), w!("Gads notification"), WS_POPUP, 0, 0, 320, 84, None, None, Some(inst.into()), None)?;
         let mut app = Box::new(App::new()?);
         app.hwnd = hwnd;
+        app.toast_hwnd = toast;
         app.taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
         app.d.tick(false, true);
         let p = Box::into_raw(app);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, p as isize);
+        SetWindowLongPtrW(toast, GWLP_USERDATA, p as isize);
         (*p).add_tray();
         (*p).place();
         SetTimer(Some(hwnd), 1, 1000, None);

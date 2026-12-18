@@ -3,10 +3,10 @@ use crate::data::{protected, Hist};
 use crate::gfx::*;
 use crate::prayer;
 use crate::sys::{describe, Look, Mode, SECTIONS};
-use crate::App;
+use crate::{App, Note};
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Method, Hanafi(bool), Hijri(i32), Azan, Low, Auto, Install, Uninstall, Quit }
+pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Method, Hanafi(bool), Hijri(i32), Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
 
 pub const WIDTH: f32 = 320.0;
 pub const HEAD: f32 = 80.0;
@@ -405,11 +405,24 @@ impl App {
             self.g.icon(s, IX + IW - o, y + 126.0, 26.0, 26.0, 10.0, INK);
         }
         y += 162.0 + GAP;
-        self.card(y, 94.0);
+        let nh = 226.0;
+        self.card(y, nh);
         self.title("Notifications", y);
-        self.toggle("5 minutes before and at each azan", c.azan, y + 29.0, Act::Azan);
-        self.toggle("When a drive has under 10% free", c.low, y + 59.0, Act::Low);
-        y += 94.0 + GAP;
+        self.toggle("5 minutes before and at azan", c.azan, y + 29.0, Act::Azan);
+        let cw = (IW - 8.0) / 3.0;
+        for i in 0..6 {
+            let (bx, by) = (IX + (i % 3) as f32 * (cw + 4.0), y + 61.0 + (i / 3) as f32 * 30.0);
+            let hot = self.zone(bx, by, cw, 26.0, Act::Alert(i));
+            let on = c.alert[i];
+            let live = on && c.azan;
+            self.g.fill(bx, by, cw, 26.0, 6.0, if live { 0x554F9EF5 } else if on { 0x2A4F9EF5 } else if hot { 0x22FFFFFF } else { 0x14FFFFFF });
+            self.g.icon(if on { '\u{E73E}' } else { '\u{E710}' }, bx + 4.0, by, 16.0, 26.0, 10.0, if live { 0xFF8FC3FF } else { self.ink2 });
+            self.g.text(prayer::NAMES[i], bx + 22.0, by, cw - 24.0, 25.0, BODY, if on { 600 } else { 400 }, if live { INK } else { self.ink2 }, Al::L);
+        }
+        self.toggle("Play a sound", c.sound, y + 123.0, Act::Sound);
+        self.toggle("When a drive has under 10% free", c.low, y + 153.0, Act::Low);
+        self.button("Show a test notification", IX, y + 189.0, IW, Act::TestNote, 0x1CFFFFFF);
+        y += nh + GAP;
         let ih = if inst { 100.0 } else { 120.0 };
         self.card(y, ih);
         self.title("App", y);
@@ -425,6 +438,22 @@ impl App {
         y += ih + GAP + 2.0;
         self.page_max = (y - top - (h - HEAD)).max(0.0);
         self.page_scroll = self.page_scroll.min(self.page_max);
+    }
+    /// The notification card. `shown` 0..1 is how far it has slid up; `left` 0..1 is the time bar.
+    pub fn paint_toast(&mut self, n: &Note, h: f32, shown: f32, left: f32) {
+        let ch = h - GAP;
+        let y = GAP * 0.5 + (1.0 - shown) * h;
+        self.g.shadow = false;
+        self.g.fill(X, y, W, ch, 12.0, 0xFA171C24);
+        self.g.grad(X, y, W, ch, 12.0, alpha(n.accent, 0.16), 0x00000000, true);
+        self.g.stroke(X, y, W, ch, 12.0, 0x2EFFFFFF, 1.0);
+        self.g.dot(IX + 19.0, y + ch / 2.0, 19.0, alpha(n.accent, 0.22));
+        self.g.icon(n.icon, IX, y + ch / 2.0 - 19.0, 38.0, 38.0, 17.0, n.accent);
+        let tx = IX + 50.0;
+        self.g.text(&n.title, tx, y + 15.0, IW - 70.0, 22.0, 15.5, 600, INK, Al::L);
+        self.g.text(&n.body, tx, y + 38.0, IW - 52.0, 18.0, META, 400, 0xFFC6D0DB, Al::L);
+        self.g.icon('\u{E711}', X + W - 30.0, y + 8.0, 22.0, 22.0, 9.0, 0xFF9DA9B7);
+        if left > 0.0 { self.g.fill(tx, y + ch - 11.0, (IW - 52.0) * left, 2.0, 1.0, alpha(n.accent, 0.8)); }
     }
     fn title(&mut self, s: &str, y: f32) { self.g.text(s, IX, y + 8.0, IW, 18.0, BODY, 600, INK, Al::L); }
     fn button(&mut self, s: &str, x: f32, y: f32, w: f32, a: Act, c: Argb) {

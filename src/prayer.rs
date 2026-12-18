@@ -1,13 +1,51 @@
 //! Prayer times (solar-angle method) and the tabular Hijri calendar. All times are minutes after local midnight.
 pub const NAMES: [&str; 6] = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"];
-/// name, Fajr angle, Isha angle (negative = fixed minutes after Maghrib)
-pub const METHODS: [(&str, f64, f64); 5] = [
-    ("Karachi", 18.0, 18.0),
-    ("Muslim World League", 18.0, 17.0),
-    ("North America", 15.0, 15.0),
-    ("Egypt", 19.5, 17.5),
-    ("Umm al-Qura", 18.5, -90.0),
+/// name, Fajr angle, Isha angle (negative = fixed minutes after Maghrib), Maghrib angle (0 = sunset).
+/// The first five keep their old positions so saved settings still point at the same method.
+pub const METHODS: [(&str, f64, f64, f64); 18] = [
+    ("Karachi", 18.0, 18.0, 0.0),
+    ("Muslim World League", 18.0, 17.0, 0.0),
+    ("North America (ISNA)", 15.0, 15.0, 0.0),
+    ("Egypt", 19.5, 17.5, 0.0),
+    ("Umm al-Qura, Makkah", 18.5, -90.0, 0.0),
+    ("Gulf region", 19.5, -90.0, 0.0),
+    ("Dubai", 18.2, 18.2, 0.0),
+    ("Kuwait", 18.0, 17.5, 0.0),
+    ("Qatar", 18.0, -90.0, 0.0),
+    ("Singapore", 20.0, 18.0, 0.0),
+    ("Malaysia (JAKIM)", 20.0, 18.0, 0.0),
+    ("Indonesia (Kemenag)", 20.0, 18.0, 0.0),
+    ("Turkey (Diyanet)", 18.0, 17.0, 0.0),
+    ("France (UOIF)", 12.0, 12.0, 0.0),
+    ("Russia", 16.0, 15.0, 0.0),
+    ("Moonsighting Committee", 18.0, 18.0, 0.0),
+    ("Tehran (Shia)", 17.7, 14.0, 4.5),
+    ("Jafari, Qum (Shia)", 16.0, 14.0, 4.0),
 ];
+/// Method, Hanafi Asr and city that most people in a country use, from the Windows region setting.
+pub fn regional(country: &str) -> (usize, bool, usize) {
+    let m = match country {
+        "PK" | "IN" | "BD" | "AF" => 0,
+        "SA" | "YE" => 4,
+        "BH" | "OM" => 5,
+        "AE" => 6,
+        "KW" => 7,
+        "QA" => 8,
+        "SG" => 9,
+        "MY" | "BN" => 10,
+        "ID" => 11,
+        "TR" => 12,
+        "FR" => 13,
+        "RU" => 14,
+        "US" | "CA" => 2,
+        "EG" | "SD" | "LY" | "SY" | "LB" | "JO" | "PS" | "IQ" => 3,
+        "IR" => 16,
+        _ => 1,
+    };
+    let hanafi = matches!(country, "PK" | "IN" | "BD" | "AF" | "TR" | "UZ" | "TJ" | "KG" | "KZ" | "TM" | "RU" | "BA" | "AL" | "XK" | "MK");
+    let city = match country { "SA" => 7, "AE" => 9, "GB" => 10, "US" => 11, _ => 0 };
+    (m, hanafi, city)
+}
 pub const CITIES: [(&str, f64, f64); 12] = [
     ("Lahore", 31.5204, 74.3587), ("Karachi", 24.8607, 67.0011), ("Islamabad", 33.6844, 73.0479),
     ("Faisalabad", 31.4504, 73.1350), ("Multan", 30.1575, 71.5249), ("Peshawar", 34.0151, 71.5249),
@@ -45,8 +83,9 @@ pub fn times(date: (i32, i32, i32), lat: f64, lon: f64, tz_min: f64, method: usi
     let asr_dec = sun(jd + 15.0 / 24.0).0;
     let f = if hanafi { 2.0 } else { 1.0 };
     let asr_angle = -(1.0 / (f + (la - asr_dec).abs().tan())).atan().to_degrees();
-    let mut h = [at(m.1, 5.0, -1.0), at(0.833, 6.0, -1.0), noon(12.0), at(asr_angle, 15.0, 1.0), at(0.833, 18.0, 1.0), 0.0];
-    h[5] = if m.2 < 0.0 { h[4] - m.2 / 60.0 } else { at(m.2, 18.0, 1.0) };
+    let sunset = at(0.833, 18.0, 1.0);
+    let mut h = [at(m.1, 5.0, -1.0), at(0.833, 6.0, -1.0), noon(12.0), at(asr_angle, 15.0, 1.0), if m.3 > 0.0 { at(m.3, 18.0, 1.0) } else { sunset }, 0.0];
+    h[5] = if m.2 < 0.0 { sunset - m.2 / 60.0 } else { at(m.2, 18.0, 1.0) };
     let mut t = h.map(|x| (x * 60.0 + tz_min - lon * 4.0).round());
     // Pakistani timetables add a few safety minutes.
     if method == 0 { for (a, b) in t.iter_mut().zip([1.0, 1.0, 4.0, 0.0, 3.0, 0.0]) { *a += b; } }
@@ -76,5 +115,20 @@ mod tests {
         let t = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 0, true);
         println!("{:?} {}", t.map(clock), hijri((2026, 12, 17), 0));
         for (a, b) in t.iter().zip([329.0, 416.0, 723.0, 924.0, 1025.0, 1109.0]) { assert!((a - b).abs() < 0.5, "{a} vs {b}"); }
+    }
+    #[test]
+    fn every_method_is_in_order() {
+        for m in 0..METHODS.len() {
+            for hanafi in [false, true] {
+                let t = times((2026, 12, 17), 31.5204, 74.3587, 300.0, m, hanafi);
+                assert!(t.windows(2).all(|w| w[0] < w[1]), "{} {:?}", METHODS[m].0, t.map(clock));
+            }
+        }
+        // Shia methods wait for the red sky to pass: Maghrib comes a little after sunset.
+        let s = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 1, false)[4];
+        let j = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 17, false)[4];
+        assert!(j - s >= 10.0 && j - s <= 25.0, "{s} {j}");
+        assert_eq!(regional("PK"), (0, true, 0));
+        assert_eq!(regional("SA").0, 4);
     }
 }

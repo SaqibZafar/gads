@@ -60,9 +60,19 @@ Ending an app closes all of its processes immediately, so unsaved work in it is 
 Times are calculated on your PC, with no internet connection.
 
 - **Cities:** Lahore, Karachi, Islamabad, Faisalabad, Multan, Peshawar, Quetta, Makkah, Madinah, Dubai, London and New York.
-- **Methods:** Karachi, Muslim World League, North America, Egypt and Umm al-Qura.
-- **Asr:** Standard or Hanafi.
+- **Methods:** 18 in all: Karachi, Muslim World League, North America (ISNA), Egypt, Umm al-Qura, Gulf region, Dubai, Kuwait, Qatar, Singapore, Malaysia (JAKIM), Indonesia (Kemenag), Turkey (Diyanet), France (UOIF), Russia, Moonsighting Committee, Tehran and Jafari (Qum).
+- **Asr:** Standard (Shafi'i, Maliki, Hanbali, Jafari) or Hanafi.
+- **First run:** the method, Asr and city start from your Windows region. In Pakistan, for example, that means Karachi, Hanafi and Lahore. You can change all three in settings.
 - **Hijri date:** adjustable by up to two days either way.
+
+### Reminders
+
+Gads can remind you 5 minutes before each azan and again when it starts. Choose which prayers get reminders, including sunrise if you want one. A reminder plays a short chime once, slides up, stays for 5 seconds, then slides away. Point at it to keep it open, or click it to close it.
+
+- **Pinned or Window mode:** the reminder slides up over the bottom of the dock, at the dock's full width.
+- **On desktop mode:** the reminder slides up in the bottom-right corner of the screen.
+
+Use **Show a test notification** in settings to see one. Low-disk warnings appear the same way.
 
 The Karachi method adds a few safety minutes, as many Pakistani timetables do: 1 to Fajr and sunrise, 4 to Dhuhr and 3 to Maghrib. Times are shown in your PC's time zone, so pick a city in that zone. Compare them with your local mosque before relying on them.
 

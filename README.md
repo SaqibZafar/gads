@@ -1,10 +1,12 @@
-# Gads
+# Sidebar Dock
 
 A light, always-on dock for Windows 11. It shows prayer times, processor, memory, graphics, running apps, network and drive activity in one column at the edge of your screen.
 
 It is a native program written in Rust and drawn with Direct2D. There is no browser, web view or separate runtime inside: one file, about 0.7 MB.
 
-![Gads pinned, on the desktop, and its settings](docs/screenshot.png)
+![Sidebar Dock on the desktop, pinned, and its settings](docs/screenshot.png)
+
+Sidebar Dock was called Gads up to version 0.3.0. Running the new version moves an old Gads install over, settings included.
 
 ## What it does
 
@@ -33,11 +35,11 @@ Choose **Solid**, **Frosted** (blurred glass) or **Clear**. Frosted and Clear ha
 
 ## Install
 
-1. Download `Gads.exe` from the [latest release](https://github.com/SaqibZafar/gads/releases/latest).
+1. Download `SidebarDock.exe` from the [latest release](https://github.com/SaqibZafar/sidebar-dock/releases/latest).
 2. Run it. The dock appears at the right edge of your right-most screen.
 3. To keep it, click the gear, then **Install on this PC**.
 
-Installing needs no administrator rights. It copies the program to `%LOCALAPPDATA%\Programs\Gads`, adds a Start menu entry, and starts Gads when you sign in. You can turn off starting at sign-in from the same settings page.
+Installing needs no administrator rights. It copies the program to `%LOCALAPPDATA%\Programs\SidebarDock`, adds a Start menu entry, and starts Sidebar Dock when you sign in. You can turn off starting at sign-in from the same settings page.
 
 The program is not code-signed, so Windows may warn about an unknown publisher the first time you run it.
 
@@ -69,7 +71,7 @@ Times are calculated on your PC, with no internet connection.
 
 ### Reminders
 
-Gads can remind you 5 minutes before each azan and again when it starts. Choose which prayers get reminders, including sunrise if you want one. A reminder plays a short chime once, slides up, stays for 5 seconds, then slides away. Point at it to keep it open, or click it to close it.
+Sidebar Dock can remind you 5 minutes before each azan and again when it starts. Choose which prayers get reminders, including sunrise if you want one. A reminder plays a short chime once, slides up, stays for 5 seconds, then slides away. Point at it to keep it open, or click it to close it.
 
 - **Pinned or Window mode:** the reminder slides up over the bottom of the dock, at the dock's full width.
 - **On desktop mode:** the reminder slides up in the bottom-right corner of the screen.
@@ -91,19 +93,19 @@ Most readings update every second or two. Sampling and drawing stop while a full
 
 ## Privacy
 
-Gads has no telemetry and no accounts. It connects to the internet only when you click **Show public IP**, which asks [api.ipify.org](https://www.ipify.org) for your address. Settings are stored in `%LOCALAPPDATA%\Gads\settings.ini`.
+Sidebar Dock has no telemetry and no accounts. It connects to the internet only when you click **Show public IP**, which asks [api.ipify.org](https://www.ipify.org) for your address. Settings are stored in `%LOCALAPPDATA%\SidebarDock\settings.ini`. See the full [privacy policy](PRIVACY.md).
 
 ## Build from source
 
 You need 64-bit Windows, [Rust](https://rustup.rs), and the Visual Studio C++ build tools with the Windows SDK.
 
 ```powershell
-git clone https://github.com/SaqibZafar/gads.git
-cd gads
+git clone https://github.com/SaqibZafar/sidebar-dock.git
+cd sidebar-dock
 cargo build --release
 ```
 
-The program is created at `target\release\Gads.exe`. Run the tests with `cargo test`. One of them starts a copy of `ping.exe` and ends it, to check the **End** button's logic.
+The program is created at `target\release\SidebarDock.exe`. Run the tests with `cargo test`. One of them starts a copy of `ping.exe` and ends it, to check the **End** button's logic.
 
 ### Source layout
 
@@ -114,17 +116,32 @@ The program is created at `target\release\Gads.exe`. Run the tests with `cargo t
 | `src/gfx.rs` | Direct2D and text drawing |
 | `src/data.rs` | System readings and ending processes |
 | `src/prayer.rs` | Prayer times and the Hijri calendar |
-| `src/sys.rs` | Settings, install and uninstall, app icons, public IP lookup |
+| `src/sys.rs` | Settings, install and uninstall, start at sign-in, app icons, public IP lookup |
+| `packaging/` | Microsoft Store package: manifest, logos, `build-msix.ps1`, listing text and screenshots |
+| `.github/workflows/release.yml` | Builds, releases and sends updates to the Store when a version tag is pushed |
+
+### Releasing
+
+Raise `version` in `Cargo.toml`, commit, then tag and push:
+
+```powershell
+git tag v0.4.0
+git push origin v0.4.0
+```
+
+The workflow tests and builds the program, makes a GitHub release with `SidebarDock.exe` and `SidebarDock.msix`, and submits the package to the Microsoft Store once the Store settings are filled in. Its header lists them.
+
+To build the Store package by hand: `.\packaging\build-msix.ps1 -IdentityName <name> -Publisher <CN=...> -PublisherName <name>`, with the values from Partner Center's **Product identity** page.
 
 ## Known limits
 
 - Built and tested on Windows 11. Windows 10 is untested.
 - Drag a window over the pinned dock by hand and it slides behind it. Only maximised and snapped windows are kept clear.
 - Frosted uses an undocumented Windows feature, so a future Windows update could change how it looks.
-- Some apps that run as administrator can't be ended, because Gads runs without those rights.
+- Some apps that run as administrator can't be ended, because Sidebar Dock runs without those rights.
 
 ## License
 
-Gads is released under the [MIT License](LICENSE).
+Sidebar Dock is released under the [MIT License](LICENSE).
 
 The bundled typeface is [Geist](https://github.com/vercel/geist-font), used under the [SIL Open Font License](assets/Geist-OFL.txt).

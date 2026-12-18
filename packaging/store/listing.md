@@ -1,0 +1,90 @@
+# Microsoft Store listing for Sidebar Dock
+
+Copy these into Partner Center for the first submission. Later updates reuse them.
+
+## Properties
+
+- **Category:** Utilities & tools (subcategory: none needed)
+- **Privacy policy URL:** https://github.com/SaqibZafar/sidebar-dock/blob/main/PRIVACY.md
+- **Website:** https://github.com/SaqibZafar/sidebar-dock
+- **Support contact:** https://github.com/SaqibZafar/sidebar-dock/issues
+- **System requirements:** Windows 10 version 2004 or later, x64. Best on Windows 11.
+
+## Pricing and availability
+
+- **Price:** Free
+- **Markets:** all
+- **Visibility:** Public
+
+## Age ratings (IARC questionnaire)
+
+Choose the category **Utility, productivity, communication, or other**. Answer **No** to every question about violence, sexual content, gambling, user-to-user communication, sharing location and digital purchases. Expected result: suitable for all ages (for example PEGI 3, ESRB Everyone).
+
+## Store listing (English)
+
+**Product name:** Sidebar Dock
+
+**Short description** (shows at the top):
+
+A sidebar for prayer times and your PC's processor, memory, apps, network and drives, at the edge of your screen.
+
+**Description:**
+
+Sidebar Dock is a slim column at the edge of your screen that shows the time, prayer times and how your PC is doing, at a glance.
+
+Prayer times
+- Times for your city, calculated on your PC with no internet connection
+- 5 madhabs: Hanafi, Shafi'i, Maliki, Hanbali and Jafari (Shia)
+- 18 calculation methods, including Karachi, Muslim World League, ISNA, Egypt, Umm al-Qura, Diyanet, JAKIM, Tehran and Jafari
+- Move any time up to 30 minutes earlier or later to match your mosque
+- Hijri date, adjustable by a day or two
+- Reminders 5 minutes before and at each azan, chosen prayer by prayer. They slide up with a soft chime and slide away after 5 seconds.
+
+Your PC
+- Processor load, speed and every thread
+- Memory and graphics use, with graphics temperature
+- Apps sorted by processor or memory use. End an app in two clicks; core Windows processes are protected.
+- Network speed up and down, with your local and public IP
+- Free space and read and write speed for every drive, with a warning when one is nearly full
+
+Three ways to place it
+- Pinned: reserves its strip of the screen, so maximised windows stop beside it
+- On desktop: cards on your wallpaper, behind your windows
+- Window: a floating panel you can drag anywhere
+
+Solid, frosted glass or clear background. Works on any screen, left or right edge.
+
+Light on your PC: about 25 MB of memory and well under 1% of the processor. No accounts, no ads, no tracking.
+
+**What's new in this version:** (paste the GitHub release notes)
+
+**Product features** (up to 20, one per line):
+
+- Prayer times for 5 madhabs and 18 calculation methods
+- Azan reminders, chosen prayer by prayer
+- Adjust each prayer time to match your mosque
+- Hijri date
+- Processor, memory and graphics meters
+- App list with processor and memory use
+- End an app in two clicks
+- Network speed and IP address
+- Drive space and activity
+- Pinned, desktop or floating window
+- Frosted glass or solid background
+- Starts with Windows
+
+**Search terms** (up to 7): prayer times, azan, namaz, sidebar, system monitor, gadgets, desktop widgets
+
+**Screenshots:** `packaging/store/screenshot-1.png` and `screenshot-2.png` (1920 × 1080).
+
+**Store logo:** 300 × 300 from `packaging/Assets/Square44x44Logo.targetsize-256_altform-unplated.png`, or leave the package logos to be used.
+
+## Notes for certification
+
+Paste this into **Submission options > Notes for certification**:
+
+> Sidebar Dock is a desktop sidebar written in Rust. It needs runFullTrust because it is a classic Win32 program: it reserves a screen edge with the appbar API, reads processor, memory, network and disk statistics, and lists running apps so the user can end one. Ending an app always asks for confirmation, and core Windows processes are protected. The app has no account or sign-in. It uses the internet only when the user clicks "Show public IP", which calls api.ipify.org. It starts at sign-in through the package's startup task, which the user can turn off in its settings. To test: launch it, open settings with the gear icon, and click "Show a test notification".
+
+**Restricted capability justification for runFullTrust:**
+
+> Classic Win32 desktop app (Desktop Bridge). It needs full trust to reserve a screen edge, read system performance counters and list running apps.

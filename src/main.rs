@@ -237,7 +237,7 @@ impl App {
         let mut n = self.tray();
         n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         n.uCallbackMessage = WM_TRAY;
-        copy(&mut n.szTip, "Gads");
+        copy(&mut n.szTip, "Sidebar Dock");
         unsafe {
             let h = GetModuleHandleW(None).unwrap_or_default();
             n.hIcon = LoadIconW(Some(h.into()), PCWSTR(1 as _)).unwrap_or_default();
@@ -417,10 +417,10 @@ impl App {
                     let _ = std::process::Command::new(p).arg("--wait").spawn();
                     return;
                 }
-                Err(e) => unsafe { MessageBoxW(Some(self.hwnd), &HSTRING::from(e), w!("Gads"), MB_ICONWARNING); },
+                Err(e) => unsafe { MessageBoxW(Some(self.hwnd), &HSTRING::from(e), w!("Sidebar Dock"), MB_ICONWARNING); },
             },
             Act::Uninstall => unsafe {
-                if MessageBoxW(Some(self.hwnd), w!("Remove Gads and its settings from this PC?"), w!("Uninstall Gads"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                if MessageBoxW(Some(self.hwnd), w!("Remove Sidebar Dock and its settings from this PC?"), w!("Uninstall Sidebar Dock"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
                     let _ = DestroyWindow(self.hwnd);
                     sys::uninstall();
                     return;
@@ -481,7 +481,7 @@ impl App {
     }
     fn menu(&mut self) {
         let m = self.cfg.mode;
-        match self.popup(&[("Pinned to screen edge".into(), m == Mode::Pinned), ("On desktop".into(), m == Mode::Desktop), ("Floating window".into(), m == Mode::Window), (String::new(), false), ("Settings".into(), false), ("Quit Gads".into(), false)]) {
+        match self.popup(&[("Pinned to screen edge".into(), m == Mode::Pinned), ("On desktop".into(), m == Mode::Desktop), ("Floating window".into(), m == Mode::Window), (String::new(), false), ("Settings".into(), false), ("Quit Sidebar Dock".into(), false)]) {
             1 => self.set_mode(Mode::Pinned),
             2 => self.set_mode(Mode::Desktop),
             3 => self.set_mode(Mode::Window),
@@ -640,6 +640,15 @@ fn shot(a: &[String]) -> Result<()> {
         app.d.groups.retain(|g| KNOWN.contains(&g.name.to_lowercase().as_str()));
         app.d.ip = "192.168.1.10".into();
         app.render((WIDTH * scale) as i32, (h as f32 * scale) as i32, scale);
+        if g(4) == "note" && app.g.begin((WIDTH * scale) as i32, (h as f32 * scale) as i32, scale).is_ok() {
+            // Store screenshot: the dock with a prayer reminder sliding over its bottom.
+            app.paint(h as f32);
+            let note = Note { title: "Asr in 5 minutes".into(), body: format!("Azan at {} PM, Lahore.", prayer::clock(app.prayers[3])), icon: '\u{EA8F}', accent: 0xFF4F9EF5 };
+            unsafe { app.g.rt.SetTransform(&windows_numerics::Matrix3x2::translation(0.0, h as f32 - TOAST_H)); }
+            app.paint_toast(&note, TOAST_H, 1.0, 0.62);
+            unsafe { app.g.rt.SetTransform(&windows_numerics::Matrix3x2::identity()); }
+            app.g.end();
+        }
         unsafe { Sleep(1000); }
     }
     let (w, h) = (app.g.w, app.g.h);
@@ -671,27 +680,39 @@ fn main() -> Result<()> {
         match args.first().map(String::as_str) {
             Some("--shot") => return shot(&args[1..]),
             Some("--uninstall") => {
-                if MessageBoxW(None, w!("Remove Gads and its settings from this PC?"), w!("Uninstall Gads"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
-                    if let Ok(h) = FindWindowW(w!("GadsDock"), None) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800); }
+                if MessageBoxW(None, w!("Remove Sidebar Dock and its settings from this PC?"), w!("Uninstall Sidebar Dock"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    if let Ok(h) = FindWindowW(w!("SidebarDock"), None) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800); }
                     sys::uninstall();
                 }
                 return Ok(());
             }
             Some("--test-note") => { // shows a sample notification in the running dock
-                if let Ok(h) = FindWindowW(w!("GadsDock"), None) { let _ = PostMessageW(Some(h), WM_TEST, WPARAM(0), LPARAM(0)); }
+                if let Ok(h) = FindWindowW(w!("SidebarDock"), None) { let _ = PostMessageW(Some(h), WM_TEST, WPARAM(0), LPARAM(0)); }
+                return Ok(());
+            }
+            Some("--status") => { // for checks: writes whether this copy is the Store package and starts at sign-in
+                let _ = std::fs::write(args.get(1).map(String::as_str).unwrap_or("status.txt"), format!("packaged={} installed={} autostart={}\n", sys::packaged(), sys::is_installed(), sys::autostart()));
                 return Ok(());
             }
             Some("--wait") => Sleep(800), // started by the copy that just installed us
             _ => {}
         }
-        let _one = CreateMutexW(None, true, w!("Local\\GadsDock"))?;
+        let _one = CreateMutexW(None, true, w!("Local\\SidebarDock"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS { return Ok(()); }
+        // Upgrading from Gads, the old name: close it, and move its install over to the new name.
+        if let Ok(h) = FindWindowW(w!("GadsDock"), None) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800); }
+        if sys::had_old() {
+            if !sys::packaged() && !sys::is_installed() {
+                if let Ok(p) = sys::install() { let _ = CloseHandle(_one); let _ = std::process::Command::new(p).arg("--wait").spawn(); return Ok(()); }
+            }
+            sys::remove_old();
+        }
         let inst = GetModuleHandleW(None)?;
-        let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: w!("GadsDock"), hIcon: LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: w!("SidebarDock"), hIcon: LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default(), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
         RegisterClassW(&class);
-        let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("GadsDock"), w!("Gads"), WS_POPUP, 0, 0, 320, 400, None, None, Some(inst.into()), None)?;
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(toast_proc), hInstance: inst.into(), lpszClassName: w!("GadsToast"), ..Default::default() });
-        let toast = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, w!("GadsToast"), w!("Gads notification"), WS_POPUP, 0, 0, 320, 84, None, None, Some(inst.into()), None)?;
+        let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("SidebarDock"), w!("Sidebar Dock"), WS_POPUP, 0, 0, 320, 400, None, None, Some(inst.into()), None)?;
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(toast_proc), hInstance: inst.into(), lpszClassName: w!("SidebarDockToast"), ..Default::default() });
+        let toast = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, w!("SidebarDockToast"), w!("Sidebar Dock notification"), WS_POPUP, 0, 0, 320, 84, None, None, Some(inst.into()), None)?;
         let mut app = Box::new(App::new()?);
         app.hwnd = hwnd;
         app.toast_hwnd = toast;

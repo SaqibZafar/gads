@@ -451,8 +451,11 @@ impl App {
         self.title("App", y);
         if inst {
             self.toggle("Start when I sign in to Windows", self.auto, y + 29.0, Act::Auto);
-            self.button("Uninstall", IX, y + 62.0, IW / 2.0 - 3.0, Act::Uninstall, 0x1CFFFFFF);
-            self.button("Quit", IX + IW / 2.0 + 3.0, y + 62.0, IW / 2.0 - 3.0, Act::Quit, 0x1CFFFFFF);
+            if crate::sys::packaged() { self.button("Quit", IX, y + 62.0, IW, Act::Quit, 0x1CFFFFFF); }
+            else {
+                self.button("Uninstall", IX, y + 62.0, IW / 2.0 - 3.0, Act::Uninstall, 0x1CFFFFFF);
+                self.button("Quit", IX + IW / 2.0 + 3.0, y + 62.0, IW / 2.0 - 3.0, Act::Quit, 0x1CFFFFFF);
+            }
         } else {
             self.g.text("Installs for you only and starts when you sign in.", IX, y + 26.0, IW, 18.0, META, 400, self.ink2, Al::L);
             self.button("Install on this PC", IX, y + 49.0, IW, Act::Install, 0xFF2868B0);

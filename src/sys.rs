@@ -21,13 +21,16 @@ pub struct Cfg { pub mode: Mode, pub look: Look, pub tint: i32, pub right: bool,
 impl Default for Cfg { fn default() -> Self { Cfg { mode: Mode::Pinned, look: Look::Frosted, tint: 1, right: true, monitor: -1, show: [true; 7], city: 0, method: 0, school: 0, adjust: [0; 6], hijri: 0, azan: true, alert: [true, false, true, true, true, true], sound: true, low: true, by_mem: true, x: i32::MIN, y: 80, h: 790 } } }
 
 fn local() -> PathBuf { PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())) }
-fn file() -> PathBuf { local().join("Gads").join("settings.ini") }
+fn file() -> PathBuf { local().join("SidebarDock").join("settings.ini") }
+/// Before the rename the program was called Gads; its settings are picked up once.
+fn old_file() -> PathBuf { local().join("Gads").join("settings.ini") }
 impl Cfg {
     pub fn load() -> Self {
         let mut c = Cfg::default();
         // A first run starts from what is usual where the user lives; anything saved overrides it.
         (c.method, c.school, c.city) = crate::prayer::regional(&country());
-        for l in std::fs::read_to_string(file()).unwrap_or_default().lines() {
+        let text = std::fs::read_to_string(file()).or_else(|_| std::fs::read_to_string(old_file())).unwrap_or_default();
+        for l in text.lines() {
             let Some((k, v)) = l.split_once('=') else { continue };
             if k.trim() == "adjust" {
                 for (i, x) in v.split(',').take(6).enumerate() { c.adjust[i] = x.trim().parse::<i32>().unwrap_or(0).clamp(-30, 30); }
@@ -48,6 +51,12 @@ impl Cfg {
                 "low" => c.low = b, "by_mem" => c.by_mem = b,
                 "x" => c.x = n, "y" => c.y = n, "h" => c.h = n.clamp(300, 4000), _ => {}
             }
+        }
+        // Moved from the old Gads folder: write it under the new name and drop the old copy.
+        if old_file().exists() {
+            if !file().exists() { c.save(); }
+            let _ = std::fs::remove_file(old_file());
+            let _ = std::fs::remove_dir(old_file().parent().unwrap());
         }
         c
     }
@@ -70,22 +79,56 @@ pub fn country() -> String {
 
 // ---- install ----
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const UNINST: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Gads");
-fn install_dir() -> PathBuf { local().join("Programs").join("Gads") }
-fn installed_exe() -> PathBuf { install_dir().join("Gads.exe") }
-fn link() -> PathBuf { PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Microsoft\\Windows\\Start Menu\\Programs\\Gads.lnk") }
-pub fn is_installed() -> bool { std::env::current_exe().is_ok_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&installed_exe().to_string_lossy())) }
+const UNINST: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SidebarDock");
+fn install_dir() -> PathBuf { local().join("Programs").join("SidebarDock") }
+fn installed_exe() -> PathBuf { install_dir().join("SidebarDock.exe") }
+fn start_menu() -> PathBuf { PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Microsoft\\Windows\\Start Menu\\Programs") }
+fn link() -> PathBuf { start_menu().join("Sidebar Dock.lnk") }
+/// True when running from the Microsoft Store package. Windows then handles installing, updating and removing it.
+pub fn packaged() -> bool {
+    let mut n = 0u32;
+    unsafe { windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName(&mut n, None) != APPMODEL_ERROR_NO_PACKAGE }
+}
+pub fn is_installed() -> bool { packaged() || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&installed_exe().to_string_lossy())) }
 fn put(key: PCWSTR, name: PCWSTR, v: &str) -> WIN32_ERROR { let h = HSTRING::from(v); unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(h.as_ptr() as _), (h.len() as u32 + 1) * 2) } }
-pub fn autostart() -> bool { unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Gads"), RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS } }
-pub fn set_autostart(on: bool) { if on { let _ = put(RUN, w!("Gads"), &format!("\"{}\"", installed_exe().display())); } else { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Gads")); } } }
+/// The Store package starts at sign-in through its manifest's startup task; the plain program through the Run key.
+fn startup_task() -> Option<windows::ApplicationModel::StartupTask> {
+    windows::ApplicationModel::StartupTask::GetAsync(&HSTRING::from("SidebarDockStartup")).ok()?.get().ok()
+}
+pub fn autostart() -> bool {
+    use windows::ApplicationModel::StartupTaskState as S;
+    if packaged() { return startup_task().and_then(|t| t.State().ok()).is_some_and(|s| s == S::Enabled || s == S::EnabledByPolicy); }
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("SidebarDock"), RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS }
+}
+pub fn set_autostart(on: bool) {
+    if packaged() {
+        if let Some(t) = startup_task() { if on { let _ = t.RequestEnableAsync().and_then(|a| a.get()); } else { let _ = t.Disable(); } }
+        return;
+    }
+    if on { let _ = put(RUN, w!("SidebarDock"), &format!("\"{}\"", installed_exe().display())); } else { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("SidebarDock")); } }
+}
+/// Removes an install made under the old name, Gads: its sign-in entry, uninstall entry, shortcut and files.
+pub fn remove_old() {
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Gads"));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Gads"));
+    }
+    let _ = std::fs::remove_file(start_menu().join("Gads.lnk"));
+    let old = local().join("Programs").join("Gads");
+    let _ = std::fs::remove_file(old.join("Gads.exe"));
+    let _ = std::fs::remove_dir(&old);
+    if file().exists() { let _ = std::fs::remove_file(old_file()); let _ = std::fs::remove_dir(old_file().parent().unwrap()); }
+}
+pub fn had_old() -> bool { local().join("Programs").join("Gads").join("Gads.exe").exists() }
 /// Per-user install: no administrator prompt. Returns the installed program's path.
 pub fn install() -> std::result::Result<PathBuf, String> {
     let to = installed_exe();
     std::fs::create_dir_all(install_dir()).map_err(|e| e.to_string())?;
-    std::fs::copy(std::env::current_exe().map_err(|e| e.to_string())?, &to).map_err(|e| format!("Could not copy Gads: {e}"))?;
+    std::fs::copy(std::env::current_exe().map_err(|e| e.to_string())?, &to).map_err(|e| format!("Could not copy Sidebar Dock: {e}"))?;
+    remove_old();
     set_autostart(true);
     let q = format!("\"{}\"", to.display());
-    for (k, v) in [(w!("DisplayName"), "Gads".to_string()), (w!("DisplayVersion"), env!("CARGO_PKG_VERSION").into()), (w!("Publisher"), "Gads".into()), (w!("DisplayIcon"), q.clone()), (w!("UninstallString"), format!("{q} --uninstall"))] { let _ = put(UNINST, k, &v); }
+    for (k, v) in [(w!("DisplayName"), "Sidebar Dock".to_string()), (w!("DisplayVersion"), env!("CARGO_PKG_VERSION").into()), (w!("Publisher"), "Saqib Zafar".into()), (w!("DisplayIcon"), q.clone()), (w!("UninstallString"), format!("{q} --uninstall"))] { let _ = put(UNINST, k, &v); }
     unsafe {
         let r: Result<()> = (|| {
             let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
@@ -156,7 +199,7 @@ unsafe fn file_icon(path: &HSTRING, px: i32) -> Option<Vec<u8>> {
 /// Only runs when the user clicks "Public IP".
 pub fn public_ip() -> Option<String> {
     unsafe {
-        let s = WinHttpOpen(w!("Gads"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0);
+        let s = WinHttpOpen(w!("SidebarDock"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0);
         if s.is_null() { return None; }
         let _ = WinHttpSetTimeouts(s, 5000, 5000, 5000, 5000);
         let c = WinHttpConnect(s, w!("api.ipify.org"), 443, 0);

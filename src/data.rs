@@ -247,8 +247,8 @@ impl Data {
 }
 /// Ending any of these crashes or logs out Windows, so they never get an End button.
 pub fn protected(name: &str) -> bool {
-    const P: [&str; 20] = ["system", "registry", "secure system", "memory compression", "memcompression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
-        "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe", "sihost.exe", "explorer.exe", "vmmem", "conhost.exe", "gads.exe"];
+    const P: [&str; 21] = ["system", "registry", "secure system", "memory compression", "memcompression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
+        "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe", "sihost.exe", "explorer.exe", "vmmem", "conhost.exe", "sidebardock.exe", "gads.exe"];
     P.contains(&name.to_lowercase().as_str())
 }
 
@@ -257,17 +257,17 @@ mod tests {
     use super::*;
     #[test]
     fn ends_only_the_named_process() {
-        let exe = std::env::temp_dir().join("gads-end-test.exe");
+        let exe = std::env::temp_dir().join("dock-end-test.exe");
         std::fs::copy("C:/Windows/System32/ping.exe", &exe).unwrap();
         let mut c = std::process::Command::new(&exe).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let mut d = Data::new(false);
         d.read_procs(false);
-        assert!(d.groups.iter().any(|g| g.name == "gads-end-test.exe"));
+        assert!(d.groups.iter().any(|g| g.name == "dock-end-test.exe"));
         let others = d.groups.len();
-        d.end("gads-end-test.exe").unwrap();
+        d.end("dock-end-test.exe").unwrap();
         c.wait().unwrap();
         d.read_procs(false);
-        assert!(!d.groups.iter().any(|g| g.name == "gads-end-test.exe"));
+        assert!(!d.groups.iter().any(|g| g.name == "dock-end-test.exe"));
         assert!(d.groups.len() + 5 > others);
         assert!(d.end("csrss.exe").is_err());
         let _ = std::fs::remove_file(exe);

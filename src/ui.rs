@@ -6,7 +6,7 @@ use crate::sys::{describe, Look, Mode, ACCENTS, COLORS, FONTS, FONT_NAMES, SECTI
 use crate::{App, Note};
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Country, Locate(bool), Relocate, LocSettings, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Font, ClockCol(usize), DateCol(usize), Accent(usize), H24, Secs, ResetSettings, Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
+pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Country, Locate(bool), Relocate, LocSettings, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Font, ClockCol(usize), DateCol(usize), Accent(usize), H24, Secs, ResetSettings, Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit, Profile(usize), Repo }
 
 pub const WIDTH: f32 = 320.0;
 pub const HEAD: f32 = 80.0;
@@ -517,7 +517,34 @@ impl App {
             self.button("Quit", IX, y + 82.0, IW, Act::Quit, 0x1CFFFFFF);
         }
         self.button("Reset settings", IX, y + ih - 38.0, IW, Act::ResetSettings, 0x1CFFFFFF);
-        y += ih + GAP + 2.0;
+        y += ih + GAP;
+        // Contributors: one tag per GitHub account, laid out in rows, each opening that profile.
+        let names = contributors();
+        let mut tags = Vec::new();
+        let (mut tx, mut ty) = (IX, 0.0f32);
+        for (i, n) in names.iter().enumerate() {
+            let tw = (self.g.width(n, META, 600) + 22.0).min(IW);
+            if tx > IX && tx + tw > IX + IW { tx = IX; ty += 28.0; }
+            tags.push((i, tx, ty, tw));
+            tx += tw + 6.0;
+        }
+        let rows = if names.is_empty() { 0.0 } else { ty + 24.0 };
+        let kh = 60.0 + rows + 12.0;
+        self.card(y, kh);
+        self.title("Contributors", y);
+        let ver = concat!("Version ", env!("CARGO_PKG_VERSION"));
+        self.g.text(ver, IX, y + 8.0, IW, 18.0, META, 400, self.dim, Al::R);
+        let src = "Source code on GitHub";
+        let sw = self.g.width(src, META, 600) + 4.0;
+        let hot = self.zone(IX, y + 31.0, sw, 20.0, Act::Repo);
+        self.g.text(src, IX, y + 29.0, sw, 22.0, META, 600, if hot { INK } else { self.link() }, Al::L);
+        for (i, bx, by, bw) in tags {
+            let by = y + 60.0 + by;
+            let hot = self.zone(bx, by, bw, 24.0, Act::Profile(i));
+            self.g.fill(bx, by, bw, 24.0, 12.0, if hot { alpha(self.blue, 0.33) } else { alpha(self.blue, 0.16) });
+            self.g.text(&names[i], bx, by, bw, 23.0, META, 600, if hot { INK } else { self.link() }, Al::C);
+        }
+        y += kh + GAP + 2.0;
         self.page_max = (y - top - (h - HEAD)).max(0.0);
         self.page_scroll = self.page_scroll.min(self.page_max);
     }
@@ -565,5 +592,24 @@ impl App {
         let x = IX + IW - 36.0;
         if on { self.g.fill(x, y + 5.0, 36.0, 18.0, 9.0, self.blue); self.g.dot(x + 27.0, y + 14.0, 6.0, 0xFF08121F); }
         else { self.g.stroke(x, y + 5.0, 36.0, 18.0, 9.0, 0xFF7C8896, 1.0); self.g.dot(x + 9.0, y + 14.0, 5.0, 0xFFB8C2CD); }
+    }
+}
+
+/// GitHub accounts that have contributed to the project, from assets/contributors.txt.
+/// The release workflow refreshes that file from GitHub's public contributors list, so the
+/// app itself never goes online for it. Only valid GitHub user names are kept.
+pub fn contributors() -> Vec<&'static str> {
+    include_str!("../assets/contributors.txt").lines().map(str::trim)
+        .filter(|n| !n.is_empty() && n.len() <= 39 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn contributors_are_listed() {
+        let c = super::contributors();
+        assert!(c.contains(&"SaqibZafar"));
+        assert!(c.iter().all(|n| !n.contains('/')));
     }
 }

@@ -480,6 +480,8 @@ impl App {
                     return;
                 }
             },
+            Act::Profile(i) => if let Some(n) = crate::ui::contributors().get(i) { open_url(&format!("https://github.com/{n}")) },
+            Act::Repo => open_url("https://github.com/SaqibZafar/sidebar-dock"),
             Act::Quit => { unsafe { let _ = DestroyWindow(self.hwnd); } return; }
         }
         self.cfg.save();
@@ -871,4 +873,10 @@ fn main() -> Result<()> {
         while GetMessageW(&mut m, None, 0, 0).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
         Ok(())
     }
+}
+
+/// Opens a web page in the default browser.
+fn open_url(url: &str) {
+    let u: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    unsafe { let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL); }
 }

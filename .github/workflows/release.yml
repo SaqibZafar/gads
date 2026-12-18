@@ -23,6 +23,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Contributors
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The settings screen lists everyone who has contributed. Refresh the list from GitHub's
+          # public contributors API so the app itself never needs to go online for it. Bots are left out.
+          $names = gh api "repos/${{ github.repository }}/contributors?per_page=100" --paginate --jq '.[] | select(.type == "User") | .login'
+          if ($LASTEXITCODE -eq 0 -and $names) { [IO.File]::WriteAllText("assets/contributors.txt", (($names -join "`n") + "`n")) }
+          Get-Content assets/contributors.txt
+
       - name: Test
         run: cargo test --release
 

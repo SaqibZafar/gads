@@ -132,11 +132,11 @@ The program is created at `target\release\SidebarDock.exe`. Run the tests with `
 Raise `version` in `Cargo.toml`, commit, then tag and push:
 
 ```powershell
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.7.0
+git push origin v0.7.0
 ```
 
-The workflow tests and builds the program, makes a GitHub release with `SidebarDock.exe` and `SidebarDock.msix`, and submits the package to the Microsoft Store once the Store settings are filled in. Its header lists them.
+The workflow refreshes `assets/contributors.txt` from GitHub's public contributors list (shown at the bottom of the settings screen), tests and builds the program, makes a GitHub release with `SidebarDock.exe` and `SidebarDock.msix`, and submits the package to the Microsoft Store once the Store settings are filled in. Its header lists them.
 
 To build the Store package by hand: `.\packaging\build-msix.ps1 -IdentityName <name> -Publisher <CN=...> -PublisherName <name>`, with the values from Partner Center's **Product identity** page.
 

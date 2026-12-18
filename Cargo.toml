@@ -1,6 +1,6 @@
 [package]
 name = "sidebar-dock"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 description = "Sidebar Dock: a native Windows sidebar with prayer times and system meters"
 license = "MIT"

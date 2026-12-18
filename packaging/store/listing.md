@@ -10,7 +10,7 @@ Copy these into Partner Center for the first submission. Later updates reuse the
 - **Website:** https://github.com/SaqibZafar/sidebar-dock
 - **Support contact:** https://github.com/SaqibZafar/sidebar-dock/issues
 - **System requirements:** Windows 10 version 2004 or later, x64. Best on Windows 11.
-- **Copyright and trademark info** (Store listing page): © 2026 Saqib Zafar. Released under the MIT License.
+- **Copyright and trademark info** (Store listing page): © 2026 M Saqib Zafar. Released under the MIT License.
 - **Additional license terms:** leave empty (the Store's standard license terms apply).
 - **Product declarations:** leave every box unticked.
 

@@ -529,21 +529,24 @@ impl App {
             tx += tw + 6.0;
         }
         let rows = if names.is_empty() { 0.0 } else { ty + 24.0 };
-        let kh = 60.0 + rows + 12.0;
+        let kh = 122.0 + rows + 34.0;
         self.card(y, kh);
-        self.title("Contributors", y);
-        let ver = concat!("Version ", env!("CARGO_PKG_VERSION"));
-        self.g.text(ver, IX, y + 8.0, IW, 18.0, META, 400, self.dim, Al::R);
+        self.title("About", y);
+        self.g.text("\u{A9} 2026 M Saqib Zafar", IX, y + 29.0, IW, 18.0, META, 400, self.ink2, Al::L);
+        self.g.text("Released under the MIT License.", IX, y + 45.0, IW, 18.0, META, 400, self.ink2, Al::L);
         let src = "Source code on GitHub";
         let sw = self.g.width(src, META, 600) + 4.0;
-        let hot = self.zone(IX, y + 31.0, sw, 20.0, Act::Repo);
-        self.g.text(src, IX, y + 29.0, sw, 22.0, META, 600, if hot { INK } else { self.link() }, Al::L);
+        let hot = self.zone(IX, y + 67.0, sw, 20.0, Act::Repo);
+        self.g.text(src, IX, y + 65.0, sw, 22.0, META, 600, if hot { INK } else { self.link() }, Al::L);
+        self.g.fill(IX, y + 92.0, IW, 1.0, 0.0, TRACK);
+        self.g.text("Contributors", IX, y + 98.0, IW, 18.0, BODY, 600, INK, Al::L);
         for (i, bx, by, bw) in tags {
-            let by = y + 60.0 + by;
+            let by = y + 122.0 + by;
             let hot = self.zone(bx, by, bw, 24.0, Act::Profile(i));
             self.g.fill(bx, by, bw, 24.0, 12.0, if hot { alpha(self.blue, 0.33) } else { alpha(self.blue, 0.16) });
             self.g.text(&names[i], bx, by, bw, 23.0, META, 600, if hot { INK } else { self.link() }, Al::C);
         }
+        self.g.text(concat!("Sidebar Dock ", env!("CARGO_PKG_VERSION")), IX, y + kh - 26.0, IW, 18.0, META, 400, self.dim, Al::C);
         y += kh + GAP + 2.0;
         self.page_max = (y - top - (h - HEAD)).max(0.0);
         self.page_scroll = self.page_scroll.min(self.page_max);

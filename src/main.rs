@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod data;
 mod gfx;
+mod places;
 mod prayer;
 mod sys;
 mod ui;
@@ -30,6 +31,7 @@ const WM_BAR: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_IP: u32 = WM_APP + 3;
 const WM_TEST: u32 = WM_APP + 4;
+const WM_LOC: u32 = WM_APP + 5;
 const KEEP: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
 
 pub struct App {
@@ -42,6 +44,24 @@ pub struct App {
     bar: bool, covered: bool, snap_to: Option<(i32, bool)>, gen: u32, taskbar_msg: u32, warned: Vec<char>, tracking: bool,
     pub cards: Vec<(f32, f32)>, pub ink2: u32, pub dim: u32, shape: Option<Vec<(i32, i32)>>,
     toast_hwnd: HWND, queue: VecDeque<Note>, toast: Option<Toast>, tg: Option<Gfx>,
+    pub loc_busy: bool, loc_at: Option<Instant>, pub loc_err: Option<String>,
+}
+/// A drop-down entry: a choice with its id, a dividing line, or a submenu.
+pub enum Item { Pick(String, usize, bool), Line, Sub(String, Vec<Item>) }
+/// Long lists are split by first letter, so 300 cities stay easy to scan.
+fn by_letter(mut v: Vec<(String, usize, bool)>) -> Vec<Item> {
+    v.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    if v.len() <= 30 { return v.into_iter().map(|(s, i, on)| Item::Pick(s, i, on)).collect(); }
+    let mut out: Vec<Item> = vec![];
+    for (s, i, on) in v {
+        let k = s.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        let label = if on { format!("{k}  \u{2022}") } else { k.clone() };
+        match out.last_mut() {
+            Some(Item::Sub(l, items)) if l.starts_with(&k) => { if on { *l = label; } items.push(Item::Pick(s, i, on)); }
+            _ => out.push(Item::Sub(label, vec![Item::Pick(s, i, on)])),
+        }
+    }
+    out
 }
 /// A notification: title, one line of detail, icon, accent colour.
 #[derive(Clone)]
@@ -102,7 +122,7 @@ impl App {
         let mut a = App {
             hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0),
             confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(),
-            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, cfg,
+            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, loc_busy: false, loc_at: None, loc_err: None, cfg,
         };
         a.clock();
         Ok(a)
@@ -124,7 +144,7 @@ impl App {
         const D: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         self.date_text = format!("{} {} {}", D[l.wDayOfWeek as usize % 7], l.wDay, M[(l.wMonth as usize).clamp(1, 12) - 1]);
-        let c = prayer::CITIES[self.cfg.city];
+        let c = (0, self.cfg.lat, self.cfg.lon);
         let (y, m, dd) = self.date;
         let hanafi = self.cfg.school == 0;
         let adj = self.cfg.adjust.map(|x| x as f64);
@@ -159,7 +179,7 @@ impl App {
     pub fn prayer_note(&mut self, i: usize, before: bool) {
         let (n, p) = (prayer::NAMES[i], self.prayers[i]);
         let at = format!("{} {}", prayer::clock(p), if p < 720.0 { "AM" } else { "PM" });
-        let city = prayer::CITIES[self.cfg.city].0;
+        let city = self.cfg.place.clone();
         let (title, body) = match (i, before) {
             (1, true) => ("Sunrise in 5 minutes".to_string(), format!("Fajr time ends at {at}, {city}.")),
             (1, false) => ("The sun is rising".to_string(), format!("Fajr time has ended, {city}.")),
@@ -346,6 +366,8 @@ impl App {
         self.clock();
         self.alerts();
         if self.note.as_ref().is_some_and(|n| n.1.elapsed().as_secs() >= 5) { self.note = None; }
+        // A detected location is refreshed every few hours, in case the PC has travelled.
+        if self.cfg.locate && !self.loc_busy && self.loc_at.is_none_or(|t| t.elapsed().as_secs() > 3 * 3600) { self.locate(); }
         if self.covered { return; } // a full-screen app is on top: no sampling, no drawing
         let hold = self.over_list() || self.confirm.is_some();
         self.d.tick(hold, self.cfg.show[4]);
@@ -398,6 +420,10 @@ impl App {
                 if i == 3 && self.cfg.show[3] && self.d.gpu.is_none() { self.d.gpu = data::init_gpu(); }
             }
             Act::City | Act::Method | Act::School => { self.choose(&a); self.clock(); }
+            Act::Country => { self.choose_country(); self.clock(); }
+            Act::Locate(on) => { self.cfg.locate = on; self.loc_err = None; if on { self.locate() } }
+            Act::Relocate => self.locate(),
+            Act::LocSettings => unsafe { let _ = ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-location"), None, None, SW_SHOWNORMAL); },
             Act::Adjust(i, d) => { self.cfg.adjust[i] = (self.cfg.adjust[i] + d).clamp(-30, 30); self.clock(); }
             Act::ResetAdjust => { self.cfg.adjust = [0; 6]; self.clock(); }
             Act::Hijri(n) => self.cfg.hijri = (self.cfg.hijri + n).clamp(-2, 2),
@@ -450,7 +476,7 @@ impl App {
     fn choose(&mut self, what: &Act) {
         let c = &self.cfg;
         let (names, now, split): (Vec<&str>, usize, usize) = match what {
-            Act::City => (prayer::CITIES.iter().map(|x| x.0).collect(), c.city, usize::MAX),
+            Act::City => return self.choose_city(),
             Act::School => (prayer::SCHOOLS.to_vec(), c.school, prayer::JAFARI),
             _ => (prayer::METHODS.iter().map(|x| x.0).collect(), c.method, prayer::SHIA),
         };
@@ -461,12 +487,11 @@ impl App {
             items.push((n.to_string(), i == now)); ids.push(Some(i));
         }
         let Some(Some(i)) = self.popup(&items).checked_sub(1).and_then(|r| ids.get(r).copied()) else { return };
-        let (rm, rs, _) = prayer::regional(&sys::country());
+        let (rm, rs) = prayer::regional(&sys::country());
         let sunni_method = if rm < prayer::SHIA { rm } else { 1 };
         let sunni_school = if rs != prayer::JAFARI { rs } else { 1 };
         let c = &mut self.cfg;
         match what {
-            Act::City => c.city = i,
             // A Shia school needs a Shia method and the other way round, so one follows the other.
             Act::School => {
                 c.school = i;
@@ -478,6 +503,65 @@ impl App {
                 if i >= prayer::SHIA { c.school = prayer::JAFARI } else if c.school == prayer::JAFARI { c.school = sunni_school }
             }
         }
+    }
+    fn tree(&self, items: &[Item]) -> usize {
+        unsafe fn build(items: &[Item]) -> HMENU {
+            let m = CreatePopupMenu().unwrap_or_default();
+            for (k, it) in items.iter().enumerate() {
+                let brk = if k > 0 && k % 32 == 0 { MF_MENUBARBREAK } else { MENU_ITEM_FLAGS(0) };
+                let _ = match it {
+                    Item::Pick(s, id, on) => AppendMenuW(m, brk | if *on { MF_CHECKED } else { MF_STRING }, *id, &HSTRING::from(s.as_str())),
+                    Item::Line => AppendMenuW(m, MF_SEPARATOR, 0, None),
+                    Item::Sub(s, v) => AppendMenuW(m, brk | MF_POPUP, build(v).0 as usize, &HSTRING::from(s.as_str())),
+                };
+            }
+            m
+        }
+        unsafe {
+            let m = build(items);
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = SetForegroundWindow(self.hwnd);
+            let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, None, self.hwnd, None);
+            let _ = DestroyMenu(m);
+            r.0 as usize
+        }
+    }
+    fn choose_country(&mut self) {
+        let cur = places::country_index(&self.cfg.cc);
+        let home = places::country_index(&sys::country());
+        let mut items = vec![];
+        for k in [cur, home.filter(|h| Some(*h) != cur)].into_iter().flatten() { items.push(Item::Pick(places::country(k).1.into(), k + 1, Some(k) == cur)); }
+        if !items.is_empty() { items.push(Item::Line); }
+        items.extend(by_letter(places::countries().enumerate().map(|(i, c)| (c.1.to_string(), i + 1, Some(i) == cur)).collect()));
+        let r = self.tree(&items);
+        if r == 0 { return; }
+        let code = places::country(r - 1).0;
+        if !code.eq_ignore_ascii_case(&self.cfg.cc) { if let Some(t) = places::in_country(code).first() { self.cfg.set_city(t); } }
+    }
+    fn choose_city(&mut self) {
+        let list = places::in_country(&self.cfg.cc);
+        if list.is_empty() { return self.choose_country(); }
+        let on = |c: &places::City| c.name == self.cfg.place;
+        let mut items: Vec<Item> = vec![];
+        if list.len() > 30 {
+            items.extend(list.iter().take(15).enumerate().map(|(i, c)| Item::Pick(c.name.into(), i + 1, on(c))));
+            items.push(Item::Line);
+        }
+        items.extend(by_letter(list.iter().enumerate().map(|(i, c)| (c.name.to_string(), i + 1, on(c))).collect()));
+        let r = self.tree(&items);
+        if let Some(t) = r.checked_sub(1).and_then(|i| list.get(i)) { self.cfg.set_city(t); }
+    }
+    /// Asks Windows where the PC is, on a worker thread. The position stays on this PC.
+    fn locate(&mut self) {
+        if self.loc_busy { return; }
+        self.loc_busy = true;
+        self.loc_at = Some(Instant::now());
+        let h = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let r = Box::new(sys::locate());
+            unsafe { let _ = PostMessageW(Some(HWND(h as _)), WM_LOC, WPARAM(0), LPARAM(Box::into_raw(r) as isize)); }
+        });
     }
     fn menu(&mut self) {
         let m = self.cfg.mode;
@@ -596,6 +680,21 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             a.draw();
         }
         WM_TEST => a.act(Act::TestNote),
+        WM_LOC => {
+            let r = *Box::from_raw(lp.0 as *mut std::result::Result<(f64, f64), String>);
+            a.loc_busy = false;
+            match r {
+                Ok((lat, lon)) => {
+                    a.loc_err = None;
+                    if let Some(c) = places::nearest(lat, lon) { a.cfg.place = c.name.into(); a.cfg.cc = places::country(c.country).0.into(); }
+                    (a.cfg.lat, a.cfg.lon) = (lat, lon);
+                    a.cfg.save();
+                    a.clock();
+                }
+                Err(e) => a.loc_err = Some(e),
+            }
+            a.draw();
+        }
         WM_DESTROY => { a.release_edge(); let _ = Shell_NotifyIconW(NIM_DELETE, &a.tray()); PostQuitMessage(0); }
         _ if m == a.taskbar_msg && m != 0 => { a.add_tray(); a.bar = false; a.place(); }
         _ => return DefWindowProcW(h, m, wp, lp),
@@ -692,6 +791,11 @@ fn main() -> Result<()> {
             }
             Some("--status") => { // for checks: writes whether this copy is the Store package and starts at sign-in
                 let _ = std::fs::write(args.get(1).map(String::as_str).unwrap_or("status.txt"), format!("packaged={} installed={} autostart={}\n", sys::packaged(), sys::is_installed(), sys::autostart()));
+                return Ok(());
+            }
+            Some("--locate") => { // for checks: writes what Windows location returns
+                let r = sys::locate().map(|(la, lo)| format!("{la:.3},{lo:.3} near {:?}", places::nearest(la, lo).map(|c| c.name)));
+                let _ = std::fs::write(args.get(1).map(String::as_str).unwrap_or("locate.txt"), format!("{r:?}\n"));
                 return Ok(());
             }
             Some("--wait") => Sleep(800), // started by the copy that just installed us

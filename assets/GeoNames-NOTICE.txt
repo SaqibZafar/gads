@@ -1,0 +1,7 @@
+The built-in city list (cities.bin, countries.txt) is derived from GeoNames data:
+https://www.geonames.org - files cities15000 and countryInfo from https://download.geonames.org/export/dump/
+
+GeoNames data is licensed under the Creative Commons Attribution 4.0 License:
+https://creativecommons.org/licenses/by/4.0/
+
+Changes: reduced to city name, country, and latitude and longitude rounded to 0.01 degrees.

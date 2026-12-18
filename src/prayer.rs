@@ -27,8 +27,8 @@ pub const SCHOOLS: [&str; 5] = ["Hanafi", "Shafi'i", "Maliki", "Hanbali", "Jafar
 pub const JAFARI: usize = 4;
 /// Methods from this index on are Shia methods.
 pub const SHIA: usize = 16;
-/// Method, school and city that most people in a country use, from the Windows region setting.
-pub fn regional(country: &str) -> (usize, usize, usize) {
+/// Method and school that most people in a country use.
+pub fn regional(country: &str) -> (usize, usize) {
     let m = match country {
         "PK" | "IN" | "BD" | "AF" => 0,
         "SA" | "YE" => 4,
@@ -54,14 +54,14 @@ pub fn regional(country: &str) -> (usize, usize, usize) {
         "MA" | "DZ" | "TN" | "LY" | "MR" | "AE" | "KW" | "BH" => 2,
         _ => 1,
     };
-    let city = match country { "SA" => 7, "AE" => 9, "GB" => 10, "US" => 11, _ => 0 };
-    (m, school, city)
+    (m, school)
 }
-pub const CITIES: [(&str, f64, f64); 12] = [
-    ("Lahore", 31.5204, 74.3587), ("Karachi", 24.8607, 67.0011), ("Islamabad", 33.6844, 73.0479),
-    ("Faisalabad", 31.4504, 73.1350), ("Multan", 30.1575, 71.5249), ("Peshawar", 34.0151, 71.5249),
-    ("Quetta", 30.1798, 66.9750), ("Makkah", 21.3891, 39.8579), ("Madinah", 24.5247, 39.5692),
-    ("Dubai", 25.2048, 55.2708), ("London", 51.5074, -0.1278), ("New York", 40.7128, -74.0060),
+/// The fixed city list of versions up to 0.4, kept so saved settings still find their city.
+pub const OLD_CITIES: [(&str, &str, f64, f64); 12] = [
+    ("Lahore", "PK", 31.5204, 74.3587), ("Karachi", "PK", 24.8607, 67.0011), ("Islamabad", "PK", 33.6844, 73.0479),
+    ("Faisalabad", "PK", 31.4504, 73.1350), ("Multan", "PK", 30.1575, 71.5249), ("Peshawar", "PK", 34.0151, 71.5249),
+    ("Quetta", "PK", 30.1798, 66.9750), ("Makkah", "SA", 21.3891, 39.8579), ("Madinah", "SA", 24.5247, 39.5692),
+    ("Dubai", "AE", 25.2048, 55.2708), ("London", "GB", 51.5074, -0.1278), ("New York", "US", 40.7128, -74.0060),
 ];
 
 pub fn julian(y: i32, m: i32, d: i32) -> f64 {
@@ -154,8 +154,8 @@ mod tests {
         let s = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 1, false)[4];
         let j = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 17, false)[4];
         assert!(j - s >= 10.0 && j - s <= 25.0, "{s} {j}");
-        assert_eq!(regional("PK"), (0, 0, 0));
-        assert_eq!(regional("IR"), (16, JAFARI, 0));
+        assert_eq!(regional("PK"), (0, 0));
+        assert_eq!(regional("IR"), (16, JAFARI));
         assert_eq!(regional("SA").0, 4);
     }
 }

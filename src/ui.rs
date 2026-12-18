@@ -6,7 +6,7 @@ use crate::sys::{describe, Look, Mode, SECTIONS};
 use crate::{App, Note};
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
+pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Country, Locate(bool), Relocate, LocSettings, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
 
 pub const WIDTH: f32 = 320.0;
 pub const HEAD: f32 = 80.0;
@@ -154,7 +154,7 @@ impl App {
         self.g.grad(X, y, W, h, 10.0, alpha(mix(a.1, b.1, t), o), alpha(mix(a.2, b.2, t), o), false);
         self.g.stroke(X, y, W, h, 10.0, 0x1CFFFFFF, 1.0);
         self.g.text(&format!("{} in {}", prayer::NAMES[i], span(left)), IX, y + 9.0, 182.0, 24.0, TITLE, 600, INK, Al::L);
-        self.g.text(&format!("Azan {} {}, {}", prayer::clock(at), if at < 720.0 { "AM" } else { "PM" }, prayer::CITIES[self.cfg.city].0), IX, y + 33.0, 170.0, 16.0, META, 400, 0xDDFFFFFF, Al::L);
+        self.g.text(&format!("Azan {} {}, {}", prayer::clock(at), if at < 720.0 { "AM" } else { "PM" }, self.cfg.place), IX, y + 33.0, 170.0, 16.0, META, 400, 0xDDFFFFFF, Al::L);
         // Sun path
         let (ax, aw, ay) = (IX + 184.0, IW - 184.0, y + 32.0);
         let half = ((p[4] - p[1]) / 1440.0 * std::f64::consts::PI).cos();
@@ -390,31 +390,48 @@ impl App {
             self.g.text(SECTIONS[i], bx + 28.0, by, bw - 30.0, 25.0, BODY, if on { 600 } else { 400 }, if on { INK } else { self.ink2 }, Al::L);
         }
         y += 156.0 + GAP;
-        let ph = 380.0;
+        let ph = 466.0;
         self.card(y, ph);
         self.title("Prayer times", y);
-        self.pick("City", prayer::CITIES[c.city].0, y + 29.0, Act::City);
-        self.pick("Madhab", prayer::SCHOOLS[c.school], y + 60.0, Act::School);
-        self.pick("Method", prayer::METHODS[c.method].0, y + 91.0, Act::Method);
+        // Where: a city from the built-in world list, or the PC's own position from Windows.
+        self.seg(y + 29.0, &[("Choose city", Act::Locate(false), !c.locate), ("Detect location", Act::Locate(true), c.locate)], IX, IW);
+        let country = crate::places::country_name(&c.cc);
+        if !c.locate {
+            self.pick("Country", country, y + 62.0, Act::Country);
+            self.pick("City", &c.place, y + 93.0, Act::City);
+        } else {
+            let (line, warn) = if self.loc_busy { ("Finding this PC's location\u{2026}".to_string(), false) }
+                else if let Some(e) = &self.loc_err { (e.clone(), true) } else { (format!("{}, {}", c.place, country), false) };
+            self.g.text(&line, IX, y + 62.0, IW, 28.0, BODY, if warn { 400 } else { 600 }, if warn { AMBER } else { INK }, Al::L);
+            let coords = format!("{:.2}\u{B0} {}, {:.2}\u{B0} {}", c.lat.abs(), if c.lat >= 0.0 { "N" } else { "S" }, c.lon.abs(), if c.lon >= 0.0 { "E" } else { "W" });
+            self.g.text(&coords, IX, y + 93.0, 160.0, 28.0, META, 400, self.ink2, Al::L);
+            let (label, act) = if self.loc_err.is_some() { ("Windows settings", Act::LocSettings) } else { ("Update now", Act::Relocate) };
+            let tw = self.g.width(label, META, 600);
+            let hot = self.zone(IX + IW - tw - 6.0, y + 96.0, tw + 6.0, 22.0, act);
+            self.g.text(label, IX + IW - tw - 6.0, y + 93.0, tw + 6.0, 28.0, META, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
+        }
+        let z = y + 64.0;
+        self.pick("Madhab", prayer::SCHOOLS[c.school], z + 60.0, Act::School);
+        self.pick("Method", prayer::METHODS[c.method].0, z + 91.0, Act::Method);
         let asr = if c.school == 0 { "Asr: shadow twice the object's height" } else { "Asr: shadow equal to the object's height" };
-        self.g.text(asr, IX, y + 120.0, IW, 16.0, META, 400, self.ink2, Al::L);
-        self.g.text("Hijri date", IX, y + 140.0, 90.0, 28.0, BODY, 400, INK, Al::L);
+        self.g.text(asr, IX, z + 120.0, IW, 16.0, META, 400, self.ink2, Al::L);
+        self.g.text("Hijri date", IX, z + 140.0, 90.0, 28.0, BODY, 400, INK, Al::L);
         let hj = prayer::hijri(self.date, c.hijri);
-        self.g.text(&hj, IX + 90.0, y + 140.0, IW - 90.0 - 64.0, 28.0, META, 400, self.ink2, Al::R);
+        self.g.text(&hj, IX + 90.0, z + 140.0, IW - 90.0 - 64.0, 28.0, META, 400, self.ink2, Al::R);
         for (s, a, o) in [('\u{E738}', -1, 56.0), ('\u{E710}', 1, 26.0)] {
-            let hot = self.zone(IX + IW - o, y + 141.0, 26.0, 26.0, Act::Hijri(a));
-            self.g.fill(IX + IW - o, y + 141.0, 26.0, 26.0, 6.0, if hot { 0x34FFFFFF } else { 0x1CFFFFFF });
-            self.g.icon(s, IX + IW - o, y + 141.0, 26.0, 26.0, 10.0, INK);
+            let hot = self.zone(IX + IW - o, z + 141.0, 26.0, 26.0, Act::Hijri(a));
+            self.g.fill(IX + IW - o, z + 141.0, 26.0, 26.0, 6.0, if hot { 0x34FFFFFF } else { 0x1CFFFFFF });
+            self.g.icon(s, IX + IW - o, z + 141.0, 26.0, 26.0, 10.0, INK);
         }
         // Fine-tuning, so the times can match a local mosque's timetable.
-        self.g.fill(IX, y + 176.0, IW, 1.0, 0.0, TRACK);
-        self.g.text("Adjust each time", IX, y + 182.0, 150.0, 18.0, BODY, 600, INK, Al::L);
+        self.g.fill(IX, z + 176.0, IW, 1.0, 0.0, TRACK);
+        self.g.text("Adjust each time", IX, z + 182.0, 150.0, 18.0, BODY, 600, INK, Al::L);
         if c.adjust.iter().any(|&x| x != 0) {
-            let hot = self.zone(IX + IW - 60.0, y + 180.0, 60.0, 22.0, Act::ResetAdjust);
-            self.g.text("Reset", IX + IW - 60.0, y + 182.0, 60.0, 18.0, META, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
-        } else { self.g.text("minutes", IX + IW - 80.0, y + 182.0, 80.0, 18.0, META, 400, self.ink2, Al::R); }
+            let hot = self.zone(IX + IW - 60.0, z + 180.0, 60.0, 22.0, Act::ResetAdjust);
+            self.g.text("Reset", IX + IW - 60.0, z + 182.0, 60.0, 18.0, META, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
+        } else { self.g.text("minutes", IX + IW - 80.0, z + 182.0, 80.0, 18.0, META, 400, self.ink2, Al::R); }
         for i in 0..6 {
-            let ry = y + 206.0 + i as f32 * 28.0;
+            let ry = z + 206.0 + i as f32 * 28.0;
             let t = self.prayers[i];
             self.g.text(prayer::NAMES[i], IX, ry, 80.0, 26.0, BODY, 400, INK, Al::L);
             self.g.text(&format!("{} {}", prayer::clock(t), if t < 720.0 { "AM" } else { "PM" }), IX + 80.0, ry, 80.0, 26.0, META, 400, self.ink2, Al::L);
@@ -427,6 +444,7 @@ impl App {
                 self.g.icon(s, x, ry + 1.0, 26.0, 24.0, 10.0, INK);
             }
         }
+        self.g.text("City list from GeoNames.org, CC BY 4.0", IX, z + 376.0, IW, 18.0, META, 400, self.dim, Al::L);
         y += ph + GAP;
         let nh = 226.0;
         self.card(y, nh);

@@ -5,6 +5,7 @@ Copy these into Partner Center for the first submission. Later updates reuse the
 ## Properties
 
 - **Category:** Utilities & tools (subcategory: none needed)
+- **Personal information:** "Yes", this product accesses personal information (location, only when the user turns on Detect location; it stays on the PC).
 - **Privacy policy URL:** https://github.com/SaqibZafar/sidebar-dock/blob/main/PRIVACY.md
 - **Website:** https://github.com/SaqibZafar/sidebar-dock
 - **Support contact:** https://github.com/SaqibZafar/sidebar-dock/issues
@@ -36,7 +37,8 @@ A sidebar for prayer times and your PC's processor, memory, apps, network and dr
 Sidebar Dock is a slim column at the edge of your screen that shows the time, prayer times and how your PC is doing, at a glance.
 
 Prayer times
-- Times for 12 cities: Lahore, Karachi, Islamabad, Faisalabad, Multan, Peshawar, Quetta, Makkah, Madinah, Dubai, London and New York, calculated on your PC with no internet connection
+- Works anywhere: choose your country and city from more than 34,000 cities worldwide, or let Windows detect your location
+- Calculated on your PC, with no internet connection
 - 5 madhabs: Hanafi, Shafi'i, Maliki, Hanbali and Jafari (Shia)
 - 18 calculation methods, including Karachi, Muslim World League, ISNA, Egypt, Umm al-Qura, Diyanet, JAKIM, Tehran and Jafari
 - Move any time up to 30 minutes earlier or later to match your mosque
@@ -69,6 +71,7 @@ Light on your PC: about 25 MB of memory and well under 1% of the processor. No a
 - Prayer times for 5 madhabs and 18 calculation methods
 - Azan reminders, chosen prayer by prayer
 - Adjust each prayer time to match your mosque
+- Prayer times for any city, or your detected location
 - Hijri date
 - Processor, memory and graphics meters
 - App list with processor and memory use
@@ -89,7 +92,13 @@ Light on your PC: about 25 MB of memory and well under 1% of the processor. No a
 
 Paste this into **Submission options > Notes for certification**:
 
-> Sidebar Dock is a desktop sidebar written in Rust. It needs runFullTrust because it is a classic Win32 program: it reserves a screen edge with the appbar API, reads processor, memory, network and disk statistics, and lists running apps so the user can end one. Ending an app always asks for confirmation, and core Windows processes are protected. The app has no account or sign-in. It uses the internet only when the user clicks "Show public IP", which calls api.ipify.org. It starts at sign-in through the package's startup task, which the user can turn off in its settings. To test: launch it, open settings with the gear icon, and click "Show a test notification".
+> Sidebar Dock is a desktop sidebar written in Rust. It needs runFullTrust because it is a classic Win32 program: it reserves a screen edge with the appbar API, reads processor, memory, network and disk statistics, and lists running apps so the user can end one. Ending an app always asks for confirmation, and core Windows processes are protected. The app has no account or sign-in.
+>
+> Location: by default the user picks a country and city from a list of about 34,000 cities built into the app (GeoNames data), with no internet. Only if the user selects "Detect location" in settings does the app use the Windows location capability (Windows.Devices.Geolocation), when switched on and then every 3 hours, to calculate prayer times. The position stays on the PC and is never transmitted or shared.
+>
+> Internet: used only when the user clicks "Show public IP", which calls api.ipify.org. Prayer times and the city list work offline.
+>
+> It starts at sign-in through the package's startup task, which the user can turn off in its settings. To test: launch it, open settings with the gear icon, try Prayer times > Choose city / Detect location, and click "Show a test notification".
 
 **Restricted capability justification for runFullTrust:**
 

@@ -32,6 +32,7 @@ Copy-Item "$PSScriptRoot\Assets\*" "$stage\Assets"
 # Licences travel with the program: MIT for the code, SIL Open Font License for the embedded Geist typeface.
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
 Copy-Item "$root\assets\Geist-OFL.txt" "$stage\Geist-OFL.txt"
+Copy-Item "$root\assets\GeoNames-NOTICE.txt" "$stage\GeoNames-NOTICE.txt"
 $m = Get-Content "$PSScriptRoot\AppxManifest.xml" -Raw
 $m = $m.Replace('{IDENTITY_NAME}', $IdentityName).Replace('{PUBLISHER}', [Security.SecurityElement]::Escape($Publisher)).Replace('{PUBLISHER_NAME}', [Security.SecurityElement]::Escape($PublisherName)).Replace('{VERSION}', $version)
 [IO.File]::WriteAllText("$stage\AppxManifest.xml", $m)

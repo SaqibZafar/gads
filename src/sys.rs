@@ -17,8 +17,8 @@ pub enum Mode { Pinned, Desktop, Window }
 pub enum Look { Solid, Frosted, Clear }
 pub const SECTIONS: [&str; 7] = ["Prayer times", "Processor", "Memory", "Graphics", "Apps", "Network", "Drives"];
 #[derive(Clone)]
-pub struct Cfg { pub mode: Mode, pub look: Look, pub tint: i32, pub right: bool, pub monitor: i32, pub show: [bool; 7], pub city: usize, pub method: usize, pub school: usize, pub adjust: [i32; 6], pub hijri: i32, pub azan: bool, pub alert: [bool; 6], pub sound: bool, pub low: bool, pub by_mem: bool, pub x: i32, pub y: i32, pub h: i32 }
-impl Default for Cfg { fn default() -> Self { Cfg { mode: Mode::Pinned, look: Look::Frosted, tint: 1, right: true, monitor: -1, show: [true; 7], city: 0, method: 0, school: 0, adjust: [0; 6], hijri: 0, azan: true, alert: [true, false, true, true, true, true], sound: true, low: true, by_mem: true, x: i32::MIN, y: 80, h: 790 } } }
+pub struct Cfg { pub mode: Mode, pub look: Look, pub tint: i32, pub right: bool, pub monitor: i32, pub show: [bool; 7], pub locate: bool, pub place: String, pub cc: String, pub lat: f64, pub lon: f64, pub method: usize, pub school: usize, pub adjust: [i32; 6], pub hijri: i32, pub azan: bool, pub alert: [bool; 6], pub sound: bool, pub low: bool, pub by_mem: bool, pub x: i32, pub y: i32, pub h: i32 }
+impl Default for Cfg { fn default() -> Self { Cfg { mode: Mode::Pinned, look: Look::Frosted, tint: 1, right: true, monitor: -1, show: [true; 7], locate: false, place: "Lahore".into(), cc: "PK".into(), lat: 31.5204, lon: 74.3587, method: 0, school: 0, adjust: [0; 6], hijri: 0, azan: true, alert: [true, false, true, true, true, true], sound: true, low: true, by_mem: true, x: i32::MIN, y: 80, h: 790 } } }
 
 fn local() -> PathBuf { PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())) }
 fn file() -> PathBuf { local().join("SidebarDock").join("settings.ini") }
@@ -28,10 +28,20 @@ impl Cfg {
     pub fn load() -> Self {
         let mut c = Cfg::default();
         // A first run starts from what is usual where the user lives; anything saved overrides it.
-        (c.method, c.school, c.city) = crate::prayer::regional(&country());
+        let home = country();
+        (c.method, c.school) = crate::prayer::regional(&home);
+        if let Some(t) = crate::places::in_country(&home).first() { c.set_city(t); }
         let text = std::fs::read_to_string(file()).or_else(|_| std::fs::read_to_string(old_file())).unwrap_or_default();
         for l in text.lines() {
             let Some((k, v)) = l.split_once('=') else { continue };
+            let f = v.trim().parse::<f64>();
+            match k.trim() {
+                "place" => { c.place = v.trim().to_string(); continue }
+                "cc" => { c.cc = v.trim().to_string(); continue }
+                "lat" => { if let Ok(f) = f { c.lat = f.clamp(-90.0, 90.0) } continue }
+                "lon" => { if let Ok(f) = f { c.lon = f.clamp(-180.0, 180.0) } continue }
+                _ => {}
+            }
             if k.trim() == "adjust" {
                 for (i, x) in v.split(',').take(6).enumerate() { c.adjust[i] = x.trim().parse::<i32>().unwrap_or(0).clamp(-30, 30); }
                 continue;
@@ -43,7 +53,11 @@ impl Cfg {
                 "look" => c.look = match n { 0 => Look::Solid, 2 => Look::Clear, _ => Look::Frosted }, "tint" => c.tint = n.clamp(0, 2),
                 "right" => c.right = b, "monitor" => c.monitor = n,
                 "show" => for i in 0..7 { c.show[i] = n >> i & 1 == 1 },
-                "city" => c.city = n.clamp(0, crate::prayer::CITIES.len() as i32 - 1) as usize,
+                "city" => { // versions up to 0.4 saved a place in a fixed list of 12
+                    let o = crate::prayer::OLD_CITIES[n.clamp(0, 11) as usize];
+                    (c.place, c.cc, c.lat, c.lon) = (o.0.into(), o.1.into(), o.2, o.3);
+                }
+                "locate" => c.locate = b,
                 "method" => c.method = n.clamp(0, crate::prayer::METHODS.len() as i32 - 1) as usize,
                 "hanafi" => c.school = if b { 0 } else { 1 }, // older settings files
                 "school" => c.school = n.clamp(0, crate::prayer::SCHOOLS.len() as i32 - 1) as usize, "hijri" => c.hijri = n.clamp(-2, 2), "azan" => c.azan = b, "sound" => c.sound = b,
@@ -60,10 +74,15 @@ impl Cfg {
         }
         c
     }
+    pub fn set_city(&mut self, t: &crate::places::City) {
+        self.place = t.name.into();
+        self.cc = crate::places::country(t.country).0.into();
+        (self.lat, self.lon) = (t.lat, t.lon);
+    }
     pub fn save(&self) {
         let show = (0..7).fold(0, |a, i| a | (self.show[i] as i32) << i);
         let alerts = (0..6).fold(0, |a, i| a | (self.alert[i] as i32) << i);
-        let s = format!("alerts={alerts}\nsound={}\nmode={}\nlook={}\ntint={}\nright={}\nmonitor={}\nshow={show}\ncity={}\nmethod={}\nschool={}\nadjust={}\nhijri={}\nazan={}\nlow={}\nby_mem={}\nx={}\ny={}\nh={}\n", self.sound as i32, self.mode as i32, self.look as i32, self.tint, self.right as i32, self.monitor, self.city, self.method, self.school, self.adjust.map(|x| x.to_string()).join(","), self.hijri, self.azan as i32, self.low as i32, self.by_mem as i32, self.x, self.y, self.h);
+        let s = format!("alerts={alerts}\nsound={}\nmode={}\nlook={}\ntint={}\nright={}\nmonitor={}\nshow={show}\nlocate={}\nplace={}\ncc={}\nlat={:.4}\nlon={:.4}\nmethod={}\nschool={}\nadjust={}\nhijri={}\nazan={}\nlow={}\nby_mem={}\nx={}\ny={}\nh={}\n", self.sound as i32, self.mode as i32, self.look as i32, self.tint, self.right as i32, self.monitor, self.locate as i32, self.place, self.cc, self.lat, self.lon, self.method, self.school, self.adjust.map(|x| x.to_string()).join(","), self.hijri, self.azan as i32, self.low as i32, self.by_mem as i32, self.x, self.y, self.h);
         let f = file();
         if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
         let _ = std::fs::write(f, s);
@@ -75,6 +94,23 @@ pub fn country() -> String {
     let mut b = [0u16; 16];
     let n = unsafe { windows::Win32::Globalization::GetUserDefaultGeoName(&mut b) };
     String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize])
+}
+
+/// The PC's position from Windows location services. Runs on a worker thread; nothing is sent anywhere by this program.
+pub fn locate() -> std::result::Result<(f64, f64), String> {
+    use windows::Devices::Geolocation::*;
+    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    let r = (|| -> Result<std::result::Result<(f64, f64), String>> {
+        if Geolocator::RequestAccessAsync()?.get()? != GeolocationAccessStatus::Allowed {
+            return Ok(Err("Location is off for this app in Windows.".into()));
+        }
+        let g = Geolocator::new()?;
+        // A position up to an hour old is fine for prayer times; give up after 30 seconds.
+        let p = g.GetGeopositionAsyncWithAgeAndTimeout(windows::Foundation::TimeSpan { Duration: 36_000_000_000 }, windows::Foundation::TimeSpan { Duration: 300_000_000 })?.get()?;
+        let b = p.Coordinate()?.Point()?.Position()?;
+        Ok(Ok((b.Latitude, b.Longitude)))
+    })();
+    r.unwrap_or_else(|_| Err("Windows could not find this PC's location.".into()))
 }
 
 // ---- install ----

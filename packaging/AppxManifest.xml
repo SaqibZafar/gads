@@ -35,5 +35,7 @@
   <Capabilities>
     <Capability Name="internetClient" />
     <rescap:Capability Name="runFullTrust" />
+    <!-- Used only when the user turns on "Detect location", to calculate prayer times. The position never leaves the PC. -->
+    <DeviceCapability Name="location" />
   </Capabilities>
 </Package>

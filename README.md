@@ -2,7 +2,7 @@
 
 A light, always-on dock for Windows 11. It shows prayer times, processor, memory, graphics, running apps, network and drive activity in one column at the edge of your screen.
 
-It is a native program written in Rust and drawn with Direct2D. There is no browser, web view or separate runtime inside: one file, about 0.7 MB.
+It is a native program written in Rust and drawn with Direct2D. There is no browser, web view or separate runtime inside: one file, about 1.3 MB including a list of 34,000 cities.
 
 ![Sidebar Dock on the desktop, pinned, and its settings](docs/screenshot.png)
 
@@ -61,12 +61,12 @@ Ending an app closes all of its processes immediately, so unsaved work in it is 
 
 Times are calculated on your PC, with no internet connection.
 
-- **Cities:** Lahore, Karachi, Islamabad, Faisalabad, Multan, Peshawar, Quetta, Makkah, Madinah, Dubai, London and New York.
+- **Location:** choose a country and city from 34,000 cities worldwide (every city of 15,000 people or more), or turn on **Detect location** to use Windows location services. Detection runs when you turn it on and every 3 hours after; your position stays on your PC.
 - **Methods:** 18 in all: Karachi, Muslim World League, North America (ISNA), Egypt, Umm al-Qura, Gulf region, Dubai, Kuwait, Qatar, Singapore, Malaysia (JAKIM), Indonesia (Kemenag), Turkey (Diyanet), France (UOIF), Russia, Moonsighting Committee, Tehran and Jafari (Qum).
 - **Madhab:** Hanafi, Shafi'i, Maliki, Hanbali or Jafari (Shia). Hanafi sets Asr when a shadow is twice an object's height; the others when it equals the height. Choosing Jafari switches to a Shia method, and choosing a Shia method switches the madhab to Jafari.
 - **Adjust each time:** move any time up to 30 minutes earlier or later, so it matches your local mosque.
 - **High latitudes:** where the sun never sinks far enough for Fajr or Isha, such as London in summer, those times use a share of the night instead.
-- **First run:** the method, madhab and city start from your Windows region. In Pakistan, for example, that means Karachi, Hanafi and Lahore. You can change all three in settings.
+- **First run:** the method, madhab and city start from your Windows region: the country's largest city. In Pakistan, for example, that means Karachi method, Hanafi and Lahore. You can change all of them in settings.
 - **Hijri date:** adjustable by up to two days either way.
 
 ### Reminders
@@ -93,7 +93,7 @@ Most readings update every second or two. Sampling and drawing stop while a full
 
 ## Privacy
 
-Sidebar Dock has no telemetry and no accounts. It connects to the internet only when you click **Show public IP**, which asks [api.ipify.org](https://www.ipify.org) for your address. Settings are stored in `%LOCALAPPDATA%\SidebarDock\settings.ini`. See the full [privacy policy](PRIVACY.md).
+Sidebar Dock has no telemetry and no accounts. It connects to the internet only when you click **Show public IP**, which asks [api.ipify.org](https://www.ipify.org) for your address. Settings are stored in `%LOCALAPPDATA%\SidebarDock\settings.ini`. If you turn on **Detect location**, your position comes from Windows and stays on your PC. See the full [privacy policy](PRIVACY.md).
 
 ## Build from source
 
@@ -116,6 +116,8 @@ The program is created at `target\release\SidebarDock.exe`. Run the tests with `
 | `src/gfx.rs` | Direct2D and text drawing |
 | `src/data.rs` | System readings and ending processes |
 | `src/prayer.rs` | Prayer times and the Hijri calendar |
+| `src/places.rs` | The built-in world city list and nearest-city lookup |
+| `tools/make_cities.py` | Rebuilds `assets/cities.bin` from GeoNames downloads |
 | `src/sys.rs` | Settings, install and uninstall, start at sign-in, app icons, public IP lookup |
 | `packaging/` | Microsoft Store package: manifest, logos, `build-msix.ps1`, listing text and screenshots |
 | `.github/workflows/release.yml` | Builds, releases and sends updates to the Store when a version tag is pushed |
@@ -145,3 +147,5 @@ To build the Store package by hand: `.\packaging\build-msix.ps1 -IdentityName <n
 Sidebar Dock is released under the [MIT License](LICENSE).
 
 The bundled typeface is [Geist](https://github.com/vercel/geist-font), used under the [SIL Open Font License](assets/Geist-OFL.txt).
+
+The city list is derived from [GeoNames](https://www.geonames.org) data, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [assets/GeoNames-NOTICE.txt](assets/GeoNames-NOTICE.txt).

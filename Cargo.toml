@@ -1,6 +1,6 @@
 [package]
 name = "sidebar-dock"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Sidebar Dock: a native Windows sidebar with prayer times and system meters"
 license = "MIT"
@@ -20,7 +20,7 @@ features = [
   "Win32_NetworkManagement_Ndis","Win32_Networking_WinSock","Win32_Networking_WinHttp","Win32_Security","Win32_UI_Shell","Win32_UI_Controls",
   "Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging","Win32_System_WindowsProgramming",
   "Win32_Media_Audio","Win32_Globalization","Win32_Storage_Packaging_Appx",
-  "ApplicationModel","Foundation"
+  "ApplicationModel","Foundation","Devices_Geolocation"
 ]
 
 [build-dependencies]

@@ -1,22 +1,35 @@
 # Privacy policy for Sidebar Dock
 
-Last updated: 18 December 2026
+Last updated: 18 December 2026 (version 0.5.0)
 
-Sidebar Dock runs entirely on your PC. It has no accounts, no ads, no analytics and no telemetry. It does not collect, store or send any personal information to the developer or to anyone else.
+Sidebar Dock runs entirely on your PC. It has no accounts, no ads, no analytics and no telemetry. It never sends personal information to the developer or to anyone else. The only personal information it handles is your location, and only if you turn on location detection; it stays on your PC (see Location below).
 
 ## What it reads on your PC
 
 To draw its meters, Sidebar Dock reads processor, memory, graphics, network, drive and running-app statistics from Windows. These figures are shown on screen and kept in memory only while the program runs. They are never saved or sent anywhere.
 
+## Location
+
+Prayer times depend on where you are. You choose how Sidebar Dock knows that:
+
+- **Choose city** (the default): you pick a country and city from a list built into the program. No location data is read.
+- **Detect location**: only if you turn this on, Sidebar Dock asks Windows location services for your PC's position when you turn it on and then every few hours. Windows asks for your permission first, and you can withdraw it at any time in Windows Settings > Privacy & security > Location, or by switching back to Choose city.
+
+Your position is used only on your PC, to calculate prayer times and to show the nearest city's name. It is saved in the settings file below so the times stay right after a restart. Sidebar Dock never sends your location to the developer or to anyone else, and never shares it with other users. Looking up the nearest city uses the built-in list, with no internet connection.
+
 ## What it stores
 
-Your settings, such as the dock's position, city and prayer-time method, are saved in a small file on your PC. Uninstalling Sidebar Dock removes it.
+Your settings, such as the dock's position, your chosen or detected location, and the prayer-time method, are saved in a small file on your PC (`%LOCALAPPDATA%\SidebarDock\settings.ini`). Uninstalling Sidebar Dock removes it.
 
 ## When it uses the internet
 
 Sidebar Dock connects to the internet only when you click **Show public IP**. It then asks [api.ipify.org](https://www.ipify.org) for your public IP address and shows the answer. That service sees your IP address, as any website you visit does. Nothing else is sent.
 
-Prayer times are calculated on your PC, with no internet connection.
+Prayer times, and the city list, work on your PC with no internet connection.
+
+## Third-party data
+
+The built-in city list comes from [GeoNames](https://www.geonames.org), used under the Creative Commons Attribution 4.0 license. It is part of the program; Sidebar Dock does not contact GeoNames.
 
 ## Contact
 

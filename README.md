@@ -61,8 +61,10 @@ Times are calculated on your PC, with no internet connection.
 
 - **Cities:** Lahore, Karachi, Islamabad, Faisalabad, Multan, Peshawar, Quetta, Makkah, Madinah, Dubai, London and New York.
 - **Methods:** 18 in all: Karachi, Muslim World League, North America (ISNA), Egypt, Umm al-Qura, Gulf region, Dubai, Kuwait, Qatar, Singapore, Malaysia (JAKIM), Indonesia (Kemenag), Turkey (Diyanet), France (UOIF), Russia, Moonsighting Committee, Tehran and Jafari (Qum).
-- **Asr:** Standard (Shafi'i, Maliki, Hanbali, Jafari) or Hanafi.
-- **First run:** the method, Asr and city start from your Windows region. In Pakistan, for example, that means Karachi, Hanafi and Lahore. You can change all three in settings.
+- **Madhab:** Hanafi, Shafi'i, Maliki, Hanbali or Jafari (Shia). Hanafi sets Asr when a shadow is twice an object's height; the others when it equals the height. Choosing Jafari switches to a Shia method, and choosing a Shia method switches the madhab to Jafari.
+- **Adjust each time:** move any time up to 30 minutes earlier or later, so it matches your local mosque.
+- **High latitudes:** where the sun never sinks far enough for Fajr or Isha, such as London in summer, those times use a share of the night instead.
+- **First run:** the method, madhab and city start from your Windows region. In Pakistan, for example, that means Karachi, Hanafi and Lahore. You can change all three in settings.
 - **Hijri date:** adjustable by up to two days either way.
 
 ### Reminders

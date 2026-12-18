@@ -22,8 +22,13 @@ pub const METHODS: [(&str, f64, f64, f64); 18] = [
     ("Tehran (Shia)", 17.7, 14.0, 4.5),
     ("Jafari, Qum (Shia)", 16.0, 14.0, 4.0),
 ];
-/// Method, Hanafi Asr and city that most people in a country use, from the Windows region setting.
-pub fn regional(country: &str) -> (usize, bool, usize) {
+/// Schools of law. Only the Hanafi school sets Asr later (shadow twice an object's length); Jafari goes with the Shia methods.
+pub const SCHOOLS: [&str; 5] = ["Hanafi", "Shafi'i", "Maliki", "Hanbali", "Jafari (Shia)"];
+pub const JAFARI: usize = 4;
+/// Methods from this index on are Shia methods.
+pub const SHIA: usize = 16;
+/// Method, school and city that most people in a country use, from the Windows region setting.
+pub fn regional(country: &str) -> (usize, usize, usize) {
     let m = match country {
         "PK" | "IN" | "BD" | "AF" => 0,
         "SA" | "YE" => 4,
@@ -42,9 +47,15 @@ pub fn regional(country: &str) -> (usize, bool, usize) {
         "IR" => 16,
         _ => 1,
     };
-    let hanafi = matches!(country, "PK" | "IN" | "BD" | "AF" | "TR" | "UZ" | "TJ" | "KG" | "KZ" | "TM" | "RU" | "BA" | "AL" | "XK" | "MK");
+    let school = match country {
+        "PK" | "IN" | "BD" | "AF" | "TR" | "UZ" | "TJ" | "KG" | "KZ" | "TM" | "RU" | "BA" | "AL" | "XK" | "MK" => 0,
+        "IR" => JAFARI,
+        "SA" | "QA" => 3,
+        "MA" | "DZ" | "TN" | "LY" | "MR" | "AE" | "KW" | "BH" => 2,
+        _ => 1,
+    };
     let city = match country { "SA" => 7, "AE" => 9, "GB" => 10, "US" => 11, _ => 0 };
-    (m, hanafi, city)
+    (m, school, city)
 }
 pub const CITIES: [(&str, f64, f64); 12] = [
     ("Lahore", 31.5204, 74.3587), ("Karachi", 24.8607, 67.0011), ("Islamabad", 33.6844, 73.0479),
@@ -86,6 +97,13 @@ pub fn times(date: (i32, i32, i32), lat: f64, lon: f64, tz_min: f64, method: usi
     let sunset = at(0.833, 18.0, 1.0);
     let mut h = [at(m.1, 5.0, -1.0), at(0.833, 6.0, -1.0), noon(12.0), at(asr_angle, 15.0, 1.0), if m.3 > 0.0 { at(m.3, 18.0, 1.0) } else { sunset }, 0.0];
     h[5] = if m.2 < 0.0 { sunset - m.2 / 60.0 } else { at(m.2, 18.0, 1.0) };
+    // Far from the equator the sun may never sink far enough for Fajr or Isha. Then use a share of the night
+    // in proportion to the angle, the usual "angle-based" rule. It changes nothing at Pakistani latitudes.
+    let night = 24.0 - (sunset - h[1]);
+    let cap = |a: f64| night * a / 60.0;
+    if !(h[1] - h[0] <= cap(m.1)) { h[0] = h[1] - cap(m.1); }
+    if m.2 > 0.0 && !(h[5] - sunset <= cap(m.2)) { h[5] = sunset + cap(m.2); }
+    if m.3 > 0.0 && !(h[4] - sunset <= cap(m.3)) { h[4] = sunset + cap(m.3); }
     let mut t = h.map(|x| (x * 60.0 + tz_min - lon * 4.0).round());
     // Pakistani timetables add a few safety minutes.
     if method == 0 { for (a, b) in t.iter_mut().zip([1.0, 1.0, 4.0, 0.0, 3.0, 0.0]) { *a += b; } }
@@ -117,6 +135,14 @@ mod tests {
         for (a, b) in t.iter().zip([329.0, 416.0, 723.0, 924.0, 1025.0, 1109.0]) { assert!((a - b).abs() < 0.5, "{a} vs {b}"); }
     }
     #[test]
+    fn high_latitude_summer() {
+        // London in June: the sun never reaches 18 degrees below the horizon, so Fajr and Isha need the night share.
+        for m in 0..METHODS.len() {
+            let t = times((2026, 6, 21), 51.5074, -0.1278, 60.0, m, false);
+            assert!(t.windows(2).all(|w| w[0] < w[1]) && t[0] > 60.0 && t[5] < 1440.0, "{} {:?}", METHODS[m].0, t.map(clock));
+        }
+    }
+    #[test]
     fn every_method_is_in_order() {
         for m in 0..METHODS.len() {
             for hanafi in [false, true] {
@@ -128,7 +154,8 @@ mod tests {
         let s = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 1, false)[4];
         let j = times((2026, 12, 17), 31.5204, 74.3587, 300.0, 17, false)[4];
         assert!(j - s >= 10.0 && j - s <= 25.0, "{s} {j}");
-        assert_eq!(regional("PK"), (0, true, 0));
+        assert_eq!(regional("PK"), (0, 0, 0));
+        assert_eq!(regional("IR"), (16, JAFARI, 0));
         assert_eq!(regional("SA").0, 4);
     }
 }

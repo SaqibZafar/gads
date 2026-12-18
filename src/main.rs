@@ -126,8 +126,11 @@ impl App {
         self.date_text = format!("{} {} {}", D[l.wDayOfWeek as usize % 7], l.wDay, M[(l.wMonth as usize).clamp(1, 12) - 1]);
         let c = prayer::CITIES[self.cfg.city];
         let (y, m, dd) = self.date;
-        self.prayers = prayer::times((y, m, dd), c.1, c.2, tz, self.cfg.method, self.cfg.hanafi);
-        self.fajr_next = prayer::times((y, m, dd + 1), c.1, c.2, tz, self.cfg.method, self.cfg.hanafi)[0];
+        let hanafi = self.cfg.school == 0;
+        let adj = self.cfg.adjust.map(|x| x as f64);
+        self.prayers = prayer::times((y, m, dd), c.1, c.2, tz, self.cfg.method, hanafi);
+        for (p, a) in self.prayers.iter_mut().zip(adj) { *p += a; }
+        self.fajr_next = prayer::times((y, m, dd + 1), c.1, c.2, tz, self.cfg.method, hanafi)[0] + adj[0];
     }
     fn alerts(&mut self) {
         let m = self.now as i64;
@@ -394,8 +397,9 @@ impl App {
                 self.cfg.show[i] = !self.cfg.show[i];
                 if i == 3 && self.cfg.show[3] && self.d.gpu.is_none() { self.d.gpu = data::init_gpu(); }
             }
-            Act::City | Act::Method => { self.choose(a == Act::City); self.clock(); }
-            Act::Hanafi(h) => { self.cfg.hanafi = h; self.clock(); }
+            Act::City | Act::Method | Act::School => { self.choose(&a); self.clock(); }
+            Act::Adjust(i, d) => { self.cfg.adjust[i] = (self.cfg.adjust[i] + d).clamp(-30, 30); self.clock(); }
+            Act::ResetAdjust => { self.cfg.adjust = [0; 6]; self.clock(); }
             Act::Hijri(n) => self.cfg.hijri = (self.cfg.hijri + n).clamp(-2, 2),
             Act::Azan => self.cfg.azan = !self.cfg.azan,
             Act::Alert(i) => self.cfg.alert[i] = !self.cfg.alert[i],
@@ -442,11 +446,38 @@ impl App {
             r.0 as usize
         }
     }
-    fn choose(&mut self, city: bool) {
-        let v: Vec<_> = if city { prayer::CITIES.iter().enumerate().map(|(i, c)| (c.0.to_string(), i == self.cfg.city)).collect() }
-            else { prayer::METHODS.iter().enumerate().map(|(i, c)| (c.0.to_string(), i == self.cfg.method)).collect() };
-        let r = self.popup(&v);
-        if r > 0 { if city { self.cfg.city = r - 1 } else { self.cfg.method = r - 1 } }
+    /// Drop-down list for city, school or method. Sunni and Shia choices are kept apart by a line.
+    fn choose(&mut self, what: &Act) {
+        let c = &self.cfg;
+        let (names, now, split): (Vec<&str>, usize, usize) = match what {
+            Act::City => (prayer::CITIES.iter().map(|x| x.0).collect(), c.city, usize::MAX),
+            Act::School => (prayer::SCHOOLS.to_vec(), c.school, prayer::JAFARI),
+            _ => (prayer::METHODS.iter().map(|x| x.0).collect(), c.method, prayer::SHIA),
+        };
+        let mut items = vec![];
+        let mut ids = vec![];
+        for (i, n) in names.iter().enumerate() {
+            if i == split { items.push((String::new(), false)); ids.push(None); }
+            items.push((n.to_string(), i == now)); ids.push(Some(i));
+        }
+        let Some(Some(i)) = self.popup(&items).checked_sub(1).and_then(|r| ids.get(r).copied()) else { return };
+        let (rm, rs, _) = prayer::regional(&sys::country());
+        let sunni_method = if rm < prayer::SHIA { rm } else { 1 };
+        let sunni_school = if rs != prayer::JAFARI { rs } else { 1 };
+        let c = &mut self.cfg;
+        match what {
+            Act::City => c.city = i,
+            // A Shia school needs a Shia method and the other way round, so one follows the other.
+            Act::School => {
+                c.school = i;
+                if i == prayer::JAFARI && c.method < prayer::SHIA { c.method = prayer::SHIA + 1; }
+                if i != prayer::JAFARI && c.method >= prayer::SHIA { c.method = sunni_method; }
+            }
+            _ => {
+                c.method = i;
+                if i >= prayer::SHIA { c.school = prayer::JAFARI } else if c.school == prayer::JAFARI { c.school = sunni_school }
+            }
+        }
     }
     fn menu(&mut self) {
         let m = self.cfg.mode;

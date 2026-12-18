@@ -17,8 +17,8 @@ pub enum Mode { Pinned, Desktop, Window }
 pub enum Look { Solid, Frosted, Clear }
 pub const SECTIONS: [&str; 7] = ["Prayer times", "Processor", "Memory", "Graphics", "Apps", "Network", "Drives"];
 #[derive(Clone)]
-pub struct Cfg { pub mode: Mode, pub look: Look, pub tint: i32, pub right: bool, pub monitor: i32, pub show: [bool; 7], pub city: usize, pub method: usize, pub hanafi: bool, pub hijri: i32, pub azan: bool, pub alert: [bool; 6], pub sound: bool, pub low: bool, pub by_mem: bool, pub x: i32, pub y: i32, pub h: i32 }
-impl Default for Cfg { fn default() -> Self { Cfg { mode: Mode::Pinned, look: Look::Frosted, tint: 1, right: true, monitor: -1, show: [true; 7], city: 0, method: 0, hanafi: true, hijri: 0, azan: true, alert: [true, false, true, true, true, true], sound: true, low: true, by_mem: true, x: i32::MIN, y: 80, h: 790 } } }
+pub struct Cfg { pub mode: Mode, pub look: Look, pub tint: i32, pub right: bool, pub monitor: i32, pub show: [bool; 7], pub city: usize, pub method: usize, pub school: usize, pub adjust: [i32; 6], pub hijri: i32, pub azan: bool, pub alert: [bool; 6], pub sound: bool, pub low: bool, pub by_mem: bool, pub x: i32, pub y: i32, pub h: i32 }
+impl Default for Cfg { fn default() -> Self { Cfg { mode: Mode::Pinned, look: Look::Frosted, tint: 1, right: true, monitor: -1, show: [true; 7], city: 0, method: 0, school: 0, adjust: [0; 6], hijri: 0, azan: true, alert: [true, false, true, true, true, true], sound: true, low: true, by_mem: true, x: i32::MIN, y: 80, h: 790 } } }
 
 fn local() -> PathBuf { PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into())) }
 fn file() -> PathBuf { local().join("Gads").join("settings.ini") }
@@ -26,9 +26,13 @@ impl Cfg {
     pub fn load() -> Self {
         let mut c = Cfg::default();
         // A first run starts from what is usual where the user lives; anything saved overrides it.
-        (c.method, c.hanafi, c.city) = crate::prayer::regional(&country());
+        (c.method, c.school, c.city) = crate::prayer::regional(&country());
         for l in std::fs::read_to_string(file()).unwrap_or_default().lines() {
             let Some((k, v)) = l.split_once('=') else { continue };
+            if k.trim() == "adjust" {
+                for (i, x) in v.split(',').take(6).enumerate() { c.adjust[i] = x.trim().parse::<i32>().unwrap_or(0).clamp(-30, 30); }
+                continue;
+            }
             let Ok(n) = v.trim().parse::<i32>() else { continue };
             let b = n != 0;
             match k.trim() {
@@ -38,7 +42,8 @@ impl Cfg {
                 "show" => for i in 0..7 { c.show[i] = n >> i & 1 == 1 },
                 "city" => c.city = n.clamp(0, crate::prayer::CITIES.len() as i32 - 1) as usize,
                 "method" => c.method = n.clamp(0, crate::prayer::METHODS.len() as i32 - 1) as usize,
-                "hanafi" => c.hanafi = b, "hijri" => c.hijri = n.clamp(-2, 2), "azan" => c.azan = b, "sound" => c.sound = b,
+                "hanafi" => c.school = if b { 0 } else { 1 }, // older settings files
+                "school" => c.school = n.clamp(0, crate::prayer::SCHOOLS.len() as i32 - 1) as usize, "hijri" => c.hijri = n.clamp(-2, 2), "azan" => c.azan = b, "sound" => c.sound = b,
                 "alerts" => for i in 0..6 { c.alert[i] = n >> i & 1 == 1 },
                 "low" => c.low = b, "by_mem" => c.by_mem = b,
                 "x" => c.x = n, "y" => c.y = n, "h" => c.h = n.clamp(300, 4000), _ => {}
@@ -49,7 +54,7 @@ impl Cfg {
     pub fn save(&self) {
         let show = (0..7).fold(0, |a, i| a | (self.show[i] as i32) << i);
         let alerts = (0..6).fold(0, |a, i| a | (self.alert[i] as i32) << i);
-        let s = format!("alerts={alerts}\nsound={}\nmode={}\nlook={}\ntint={}\nright={}\nmonitor={}\nshow={show}\ncity={}\nmethod={}\nhanafi={}\nhijri={}\nazan={}\nlow={}\nby_mem={}\nx={}\ny={}\nh={}\n", self.sound as i32, self.mode as i32, self.look as i32, self.tint, self.right as i32, self.monitor, self.city, self.method, self.hanafi as i32, self.hijri, self.azan as i32, self.low as i32, self.by_mem as i32, self.x, self.y, self.h);
+        let s = format!("alerts={alerts}\nsound={}\nmode={}\nlook={}\ntint={}\nright={}\nmonitor={}\nshow={show}\ncity={}\nmethod={}\nschool={}\nadjust={}\nhijri={}\nazan={}\nlow={}\nby_mem={}\nx={}\ny={}\nh={}\n", self.sound as i32, self.mode as i32, self.look as i32, self.tint, self.right as i32, self.monitor, self.city, self.method, self.school, self.adjust.map(|x| x.to_string()).join(","), self.hijri, self.azan as i32, self.low as i32, self.by_mem as i32, self.x, self.y, self.h);
         let f = file();
         if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
         let _ = std::fs::write(f, s);

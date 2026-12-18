@@ -6,7 +6,7 @@ use crate::sys::{describe, Look, Mode, SECTIONS};
 use crate::{App, Note};
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Method, Hanafi(bool), Hijri(i32), Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
+pub enum Act { Menu, Settings, Sort(bool), Ask(String), Kill(String), Cancel, PublicIp, Mode(Mode), Look(Look), Tint(i32), Edge(bool), Monitor, Section(usize), City, Method, School, Adjust(usize, i32), ResetAdjust, Hijri(i32), Azan, Alert(usize), Sound, TestNote, Low, Auto, Install, Uninstall, Quit }
 
 pub const WIDTH: f32 = 320.0;
 pub const HEAD: f32 = 80.0;
@@ -390,21 +390,44 @@ impl App {
             self.g.text(SECTIONS[i], bx + 28.0, by, bw - 30.0, 25.0, BODY, if on { 600 } else { 400 }, if on { INK } else { self.ink2 }, Al::L);
         }
         y += 156.0 + GAP;
-        self.card(y, 162.0);
+        let ph = 380.0;
+        self.card(y, ph);
         self.title("Prayer times", y);
         self.pick("City", prayer::CITIES[c.city].0, y + 29.0, Act::City);
-        self.pick("Method", prayer::METHODS[c.method].0, y + 60.0, Act::Method);
-        self.g.text("Asr", IX, y + 92.0, 90.0, 28.0, BODY, 400, INK, Al::L);
-        self.seg(y + 92.0, &[("Standard", Act::Hanafi(false), !c.hanafi), ("Hanafi", Act::Hanafi(true), c.hanafi)], IX + 120.0, IW - 120.0);
-        self.g.text("Hijri date", IX, y + 125.0, 90.0, 28.0, BODY, 400, INK, Al::L);
+        self.pick("Madhab", prayer::SCHOOLS[c.school], y + 60.0, Act::School);
+        self.pick("Method", prayer::METHODS[c.method].0, y + 91.0, Act::Method);
+        let asr = if c.school == 0 { "Asr: shadow twice the object's height" } else { "Asr: shadow equal to the object's height" };
+        self.g.text(asr, IX, y + 120.0, IW, 16.0, META, 400, self.ink2, Al::L);
+        self.g.text("Hijri date", IX, y + 140.0, 90.0, 28.0, BODY, 400, INK, Al::L);
         let hj = prayer::hijri(self.date, c.hijri);
-        self.g.text(&hj, IX + 90.0, y + 125.0, IW - 90.0 - 64.0, 28.0, META, 400, self.ink2, Al::R);
+        self.g.text(&hj, IX + 90.0, y + 140.0, IW - 90.0 - 64.0, 28.0, META, 400, self.ink2, Al::R);
         for (s, a, o) in [('\u{E738}', -1, 56.0), ('\u{E710}', 1, 26.0)] {
-            let hot = self.zone(IX + IW - o, y + 126.0, 26.0, 26.0, Act::Hijri(a));
-            self.g.fill(IX + IW - o, y + 126.0, 26.0, 26.0, 6.0, if hot { 0x34FFFFFF } else { 0x1CFFFFFF });
-            self.g.icon(s, IX + IW - o, y + 126.0, 26.0, 26.0, 10.0, INK);
+            let hot = self.zone(IX + IW - o, y + 141.0, 26.0, 26.0, Act::Hijri(a));
+            self.g.fill(IX + IW - o, y + 141.0, 26.0, 26.0, 6.0, if hot { 0x34FFFFFF } else { 0x1CFFFFFF });
+            self.g.icon(s, IX + IW - o, y + 141.0, 26.0, 26.0, 10.0, INK);
         }
-        y += 162.0 + GAP;
+        // Fine-tuning, so the times can match a local mosque's timetable.
+        self.g.fill(IX, y + 176.0, IW, 1.0, 0.0, TRACK);
+        self.g.text("Adjust each time", IX, y + 182.0, 150.0, 18.0, BODY, 600, INK, Al::L);
+        if c.adjust.iter().any(|&x| x != 0) {
+            let hot = self.zone(IX + IW - 60.0, y + 180.0, 60.0, 22.0, Act::ResetAdjust);
+            self.g.text("Reset", IX + IW - 60.0, y + 182.0, 60.0, 18.0, META, 600, if hot { INK } else { 0xFF8FC3FF }, Al::R);
+        } else { self.g.text("minutes", IX + IW - 80.0, y + 182.0, 80.0, 18.0, META, 400, self.ink2, Al::R); }
+        for i in 0..6 {
+            let ry = y + 206.0 + i as f32 * 28.0;
+            let t = self.prayers[i];
+            self.g.text(prayer::NAMES[i], IX, ry, 80.0, 26.0, BODY, 400, INK, Al::L);
+            self.g.text(&format!("{} {}", prayer::clock(t), if t < 720.0 { "AM" } else { "PM" }), IX + 80.0, ry, 80.0, 26.0, META, 400, self.ink2, Al::L);
+            let d = c.adjust[i];
+            let v = if d == 0 { "0".to_string() } else if d > 0 { format!("+{d}") } else { format!("\u{2212}{}", -d) };
+            self.g.text(&v, IX + IW - 60.0, ry, 34.0, 26.0, BODY, 600, if d == 0 { self.ink2 } else { INK }, Al::C);
+            for (s, a, x) in [('\u{E738}', -1, IX + IW - 86.0), ('\u{E710}', 1, IX + IW - 26.0)] {
+                let hot = self.zone(x, ry + 1.0, 26.0, 24.0, Act::Adjust(i, a));
+                self.g.fill(x, ry + 1.0, 26.0, 24.0, 6.0, if hot { 0x34FFFFFF } else { 0x1CFFFFFF });
+                self.g.icon(s, x, ry + 1.0, 26.0, 24.0, 10.0, INK);
+            }
+        }
+        y += ph + GAP;
         let nh = 226.0;
         self.card(y, nh);
         self.title("Notifications", y);

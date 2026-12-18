@@ -9,6 +9,9 @@ Copy these into Partner Center for the first submission. Later updates reuse the
 - **Website:** https://github.com/SaqibZafar/sidebar-dock
 - **Support contact:** https://github.com/SaqibZafar/sidebar-dock/issues
 - **System requirements:** Windows 10 version 2004 or later, x64. Best on Windows 11.
+- **Copyright and trademark info** (Store listing page): © 2026 Saqib Zafar. Released under the MIT License.
+- **Additional license terms:** leave empty (the Store's standard license terms apply).
+- **Product declarations:** leave every box unticked.
 
 ## Pricing and availability
 
@@ -33,12 +36,13 @@ A sidebar for prayer times and your PC's processor, memory, apps, network and dr
 Sidebar Dock is a slim column at the edge of your screen that shows the time, prayer times and how your PC is doing, at a glance.
 
 Prayer times
-- Times for your city, calculated on your PC with no internet connection
+- Times for 12 cities: Lahore, Karachi, Islamabad, Faisalabad, Multan, Peshawar, Quetta, Makkah, Madinah, Dubai, London and New York, calculated on your PC with no internet connection
 - 5 madhabs: Hanafi, Shafi'i, Maliki, Hanbali and Jafari (Shia)
 - 18 calculation methods, including Karachi, Muslim World League, ISNA, Egypt, Umm al-Qura, Diyanet, JAKIM, Tehran and Jafari
 - Move any time up to 30 minutes earlier or later to match your mosque
 - Hijri date, adjustable by a day or two
 - Reminders 5 minutes before and at each azan, chosen prayer by prayer. They slide up with a soft chime and slide away after 5 seconds.
+- Times are calculated, so compare them with your local mosque's timetable.
 
 Your PC
 - Processor load, speed and every thread
@@ -54,7 +58,9 @@ Three ways to place it
 
 Solid, frosted glass or clear background. Works on any screen, left or right edge.
 
-Light on your PC: about 25 MB of memory and well under 1% of the processor. No accounts, no ads, no tracking.
+Starts when you sign in to Windows; you can turn this off in its settings.
+
+Light on your PC: about 25 MB of memory and well under 1% of the processor. No accounts, no ads, no tracking. Free and open source under the MIT License.
 
 **What's new in this version:** (paste the GitHub release notes)
 

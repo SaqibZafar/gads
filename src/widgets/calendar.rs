@@ -9,9 +9,14 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub struct State {
     srcs: Vec<Src>,
-    /// Occurrences for the window in `key`, sorted by start.
+    /// Occurrences from today on (a month ahead, or a year when that month is quiet), sorted by start, for the
+    /// day and `gen` in `key`.
     occ: Vec<Occ>,
-    key: (i64, i64, u32),
+    key: (i64, u32),
+    /// The days of the month on show that have something on them, for the month and `gen` in `gkey`. Worked out
+    /// on their own, so a month years away cannot crowd today's events out of the caps.
+    busy_days: [bool; 31],
+    gkey: (i32, i32, u32),
     /// Bumped whenever `srcs` changes, so the occurrences are worked out again.
     gen: u32,
     /// The link last fetched, the tag of the request in flight, seconds until the next fetch.
@@ -107,8 +112,9 @@ fn hijri_parts(date: (i32, i32, i32), adjust: i32) -> (String, String, String) {
 
 /// The first day of the week most people in a country use (0 Sunday, 1 Monday, 6 Saturday), from CLDR.
 pub fn week_start_for(country: &str) -> usize {
-    const SUN: [&str; 48] = ["AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CO", "DM", "DO", "ET", "GT", "GU", "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH",
-        "KR", "LA", "MH", "MM", "MO", "MT", "MX", "MZ", "NI", "NP", "PA", "PE", "PH", "PK", "PR", "PT", "PY", "SA", "SG", "SV", "TH", "TW", "US", "ZA"];
+    const SUN: [&str; 55] = ["AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CO", "DM", "DO", "ET", "GT", "GU", "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH",
+        "KR", "LA", "MH", "MM", "MO", "MT", "MX", "MZ", "NI", "NP", "PA", "PE", "PH", "PK", "PR", "PT", "PY", "SA", "SG", "SV", "TH", "TT", "TW", "UM", "US", "VE", "VI",
+        "WS", "YE", "ZA", "ZW"];
     const SAT: [&str; 15] = ["AE", "AF", "BH", "DJ", "DZ", "EG", "IQ", "IR", "JO", "KW", "LY", "OM", "QA", "SD", "SY"];
     if SUN.contains(&country) { 0 } else if SAT.contains(&country) { 6 } else { 1 }
 }
@@ -226,6 +232,7 @@ pub fn rule(s: &str) -> Option<Rule> {
             "WKST" => r.wkst = weekday(v)?,
             "BYDAY" => for d in v.split(',').take(40) {
                 let d = d.trim();
+                if d.is_empty() { continue; } // "MO,TU," with a stray comma
                 let cut = d.len().checked_sub(2)?;
                 let (ord, wd) = (d.get(..cut)?, weekday(d.get(cut..)?)?);
                 let ord: i32 = if ord.is_empty() || ord == "+" { 0 } else { ord.parse().ok()? };
@@ -286,7 +293,11 @@ pub fn parse(text: &str, local: &dyn Fn(i64) -> i64) -> Vec<Src> {
                 if cur.is_some() && *nest > 0 { *nest -= 1; return; }
                 if !value.trim().eq_ignore_ascii_case("VEVENT") { return; }
                 let Some(d) = cur.take() else { return };
-                if out.len() >= MAX_EVENTS || d.cancelled { return; }
+                if out.len() >= MAX_EVENTS { return; }
+                // A cancelled occurrence of a series (Google and Outlook write these as RECURRENCE-ID with
+                // STATUS:CANCELLED) still has to take that date out of the series, so note it before dropping it.
+                if let Some(r) = d.rid { if !d.uid.is_empty() && moved.len() < MAX_EVENTS { moved.push((d.uid.clone(), r)); } }
+                if d.cancelled { return; }
                 let Some(start) = d.start else { return };
                 let dur = match start {
                     When::Day(s) => match (d.end, d.dur) {
@@ -302,7 +313,6 @@ pub fn parse(text: &str, local: &dyn Fn(i64) -> i64) -> Vec<Src> {
                     }.clamp(0, 366 * 1440),
                 };
                 let rule = if d.odd_rule { None } else { d.rule };
-                if let Some(r) = d.rid { if !d.uid.is_empty() { moved.push((d.uid.clone(), r)); } }
                 uids.push(if d.rid.is_none() { d.uid } else { String::new() });
                 out.push(Src { start, dur, title: d.title, rule, ex: d.ex });
                 return;
@@ -347,8 +357,12 @@ pub fn parse(text: &str, local: &dyn Fn(i64) -> i64) -> Vec<Src> {
     if !moved.is_empty() {
         let mut by: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, u) in uids.iter().enumerate() { if !u.is_empty() && out.get(i).is_some_and(|s| s.rule.is_some()) { by.entry(u.as_str()).or_default().push(i); } }
-        for (u, w) in &moved {
+        // Thousands of series sharing one UID must not turn this into millions of steps.
+        let mut steps = 0usize;
+        'moved: for (u, w) in &moved {
             for &i in by.get(u.as_str()).map(Vec::as_slice).unwrap_or(&[]) {
+                steps += 1;
+                if steps > MAX_STEPS { break 'moved; }
                 if let Some(s) = out.get_mut(i) { if s.ex.len() < MAX_EX * 2 { s.ex.push(*w); } }
             }
         }
@@ -363,7 +377,9 @@ pub fn expand(srcs: &[Src], from: i64, to: i64, local: &dyn Fn(i64) -> i64) -> V
     let (lo, hi) = (from * 1440, (to + 1) * 1440);
     let mut cands: Vec<i64> = Vec::with_capacity(32);
     for (i, s) in srcs.iter().enumerate() {
-        if budget == 0 || out.len() >= MAX_OCC { break; }
+        if out.len() >= MAX_OCC { break; }
+        // A spent budget stops repeating events only: single events cost nothing and are still shown.
+        if budget == 0 && s.rule.is_some() { continue; }
         let all = matches!(s.start, When::Day(_));
         let (first, tod, utc) = match s.start { When::Day(d) => (d, 0, false), When::Local(m) => (m.div_euclid(1440), m.rem_euclid(1440), false), When::Utc(m) => (m.div_euclid(1440), m.rem_euclid(1440), true) };
         let start_of = |day: i64| { let m = day * 1440 + tod; if utc { local(m) } else { m } };
@@ -383,7 +399,10 @@ pub fn expand(srcs: &[Src], from: i64, to: i64, local: &dyn Fn(i64) -> i64) -> V
         // Without COUNT, whole periods before the window can be skipped instead of walked through.
         let early = from - len.div_euclid(1440) - 2;
         let (ey, em, _) = civil(early);
-        let k0 = if r.count.is_some() { 0 } else {
+        // With COUNT they can be skipped too when every period holds exactly one occurrence (daily or weekly
+        // with no BYDAY and no filters), because then the number skipped is the number of periods.
+        let one_each = matches!(r.freq, Freq::Daily | Freq::Weekly) && r.byday.is_empty() && r.bymonth.is_none() && r.bymonthday.is_none();
+        let k0 = if r.count.is_some() && !one_each { 0 } else {
             match r.freq {
                 Freq::Daily => (early - first) / iv,
                 Freq::Weekly => (early - wk0) / 7 / iv,
@@ -391,7 +410,12 @@ pub fn expand(srcs: &[Src], from: i64, to: i64, local: &dyn Fn(i64) -> i64) -> V
                 Freq::Yearly => (ey - fy) as i64 / iv,
             }.saturating_sub(1).max(0)
         };
-        let mut n = 0u32;
+        let mut n = if r.count.is_some() { u32::try_from(k0).unwrap_or(u32::MAX) } else { 0 };
+        // BYMONTH and BYMONTHDAY narrow what the frequency gives (a daily rule only in March, Friday the 13th).
+        let fits = |z: i64| {
+            let (y, m, d) = civil(z);
+            r.bymonth.is_none_or(|bm| bm == m) && r.bymonthday.is_none_or(|bd| bd == d || (bd < 0 && mdays(y, m) + bd + 1 == d))
+        };
         'periods: for k in k0..k0 + 20000 {
             if budget == 0 || kept >= MAX_PER_EVENT || out.len() >= MAX_OCC { break; }
             budget -= 1;
@@ -443,11 +467,17 @@ pub fn expand(srcs: &[Src], from: i64, to: i64, local: &dyn Fn(i64) -> i64) -> V
             cands.sort_unstable();
             cands.dedup();
             for &z in cands.iter() {
-                if z < first { continue; }
+                if z < first || !fits(z) { continue; }
+                // The local time is within a day of the written one, so the exact conversion (a system call for
+                // UTC times) is only needed near the window or the end of the rule.
+                let rough = z * 1440 + tod;
+                if limit.is_some_and(|l| rough - 1440 > l) { break 'periods; }
+                n = n.saturating_add(1);
+                if r.count.is_some_and(|c| n > c) { break 'periods; }
+                if rough - 1440 >= hi { break 'periods; }
+                if rough + len.max(1) + 1440 <= lo { continue; }
                 let st = start_of(z);
                 if limit.is_some_and(|l| st > l) { break 'periods; }
-                n += 1;
-                if r.count.is_some_and(|c| n > c) { break 'periods; }
                 if st >= hi { break 'periods; }
                 if !skip(st) { emit(st, &mut out, &mut kept); }
             }
@@ -494,17 +524,36 @@ fn refresh(a: &mut App) {
             Src { start: When::Local((t0 + 2) * 1440 + 600), dur: 60, title: t("Dentist").to_string(), rule: None, ex: vec![] },
             Src { start: When::Local((t0 + 5) * 1440 + 900), dur: 60, title: t("Team review").to_string(), rule: None, ex: vec![] },
         ];
-        a.ws.calendar.gen += 1;
+        a.ws.calendar.gen = a.ws.calendar.gen.wrapping_add(1);
     }
     if a.ws.calendar.region.is_none() && !a.demo { a.ws.calendar.region = Some(week_start_for(&crate::sys::country())); }
     let t0 = today(a);
-    let (y, m) = add_months(a.date.0, a.date.1, a.ws.calendar.offset);
-    let (from, to) = (t0.min(days(y, m, 1) - 7), (t0 + 366).max(days(y, m, mdays(y, m)) + 7));
     let st = &mut a.ws.calendar;
-    let key = (from, to, st.gen);
+    let key = (t0, st.gen);
     if st.key == key { return; }
     st.key = key;
-    st.occ = expand(&st.srcs, from, to, &local_of);
+    // A month ahead is enough to fill the list on a busy calendar and keeps the caps for those events; a quiet
+    // one looks a year ahead.
+    st.occ = expand(&st.srcs, t0, t0 + 31, &local_of);
+    if st.occ.iter().filter(|o| o.start >= (t0 + 1) * 1440).count() < 6 { st.occ = expand(&st.srcs, t0, t0 + 366, &local_of); }
+}
+
+/// The days of month (y, m) with an occurrence on them.
+fn busy_days(a: &mut App, y: i32, m: i32) -> [bool; 31] {
+    let st = &mut a.ws.calendar;
+    let key = (y, m, st.gen);
+    if st.gkey != key {
+        st.gkey = key;
+        let (one, md) = (days(y, m, 1), mdays(y, m) as i64);
+        let mut busy = [false; 31];
+        for o in expand(&st.srcs, one, one + md - 1, &local_of) {
+            let (s, e) = (o.start.div_euclid(1440), (o.end - 1).max(o.start).div_euclid(1440));
+            if e < one || s >= one + md { continue; }
+            for z in s.max(one)..=e.min(one + md - 1) { if let Some(b) = busy.get_mut((z - one) as usize) { *b = true; } }
+        }
+        st.busy_days = busy;
+    }
+    st.busy_days
 }
 
 /// Heights: the grid has 4 to 6 rows, taller when Hijri days are shown, then one line per event.
@@ -542,7 +591,9 @@ fn paint(a: &mut App, r: R, size: Size) {
     let (t0, now) = (today(a), now_min(a));
     let hj = hijri_on(a);
     let link = linked(a);
-    let next: Vec<(i64, String, String)> = upcoming(&a.ws.calendar, now).take(6).map(|o| (o.start.div_euclid(1440), time_label(a, o), title_of(&a.ws.calendar, o))).collect();
+    // An all-day event that began earlier (a trip) and is still on is shown as today's, not by its first day.
+    let day_of = |o: &Occ| { let z = o.start.div_euclid(1440); if o.all_day { z.max(t0) } else { z } };
+    let next: Vec<(i64, String, String)> = upcoming(&a.ws.calendar, now).take(6).map(|o| (day_of(o), time_label(a, o), title_of(&a.ws.calendar, o))).collect();
     let (busy, err, has_data) = (a.ws.calendar.busy, a.ws.calendar.err, a.ws.calendar.loaded.is_some() || a.demo);
     if size == Size::S {
         let x = r.x + 10.0;
@@ -597,12 +648,7 @@ fn paint(a: &mut App, r: R, size: Size) {
     // Days with something on them, for the amber underline.
     let one = days(vy, vm, 1);
     let md = mdays(vy, vm) as i64;
-    let mut busy_day = [false; 31];
-    for o in a.ws.calendar.occ.iter() {
-        let (s, e) = (o.start.div_euclid(1440), (o.end - 1).max(o.start).div_euclid(1440));
-        if e < one || s >= one + md { continue; }
-        for z in s.max(one)..=e.min(one + md - 1) { busy_day[(z - one) as usize] = true; }
-    }
+    let busy_day = busy_days(a, vy, vm);
     let rh = if hj { 31.0 } else { 22.0 };
     let (y0, lead) = (r.y + 46.0, (wday(one) + 7 - first) % 7);
     for d in 1..=md as usize {
@@ -653,7 +699,7 @@ fn click(a: &mut App, code: u32) {
             let Some(s) = a.prompt(t("Calendar link"), "", false) else { return };
             if s.trim().is_empty() { a.del_kv("calendar.url"); a.ws.calendar.err = None; return; }
             match normalise(&s) {
-                Some(u) => { a.set_kv("calendar.url", &u); a.ws.calendar.err = None; }
+                Some(u) => { a.set_kv("calendar.url", &u); a.ws.calendar.err = None; a.ws.calendar.wait = 0; }
                 None => a.ws.calendar.err = Some(Fail::BadLink),
             }
             tick(a);
@@ -675,13 +721,14 @@ fn tick(a: &mut App) {
     let url = a.kv("calendar.url").map(str::to_string);
     let st = &mut a.ws.calendar;
     let Some(url) = url else {
-        if st.sent.is_some() || !st.srcs.is_empty() { st.sent = None; st.srcs.clear(); st.gen += 1; st.loaded = None; st.busy = false; }
+        // A new tag too, so a reply still on its way for the removed link is ignored.
+        if st.sent.is_some() || !st.srcs.is_empty() { st.sent = None; st.srcs.clear(); st.gen = st.gen.wrapping_add(1); st.loaded = None; st.busy = false; st.tag = st.tag.wrapping_add(1); }
         refresh(a);
         return;
     };
     if st.sent.as_deref() != Some(url.as_str()) {
         // A different link: forget the old calendar at once and fetch the new one now.
-        st.sent = Some(url.clone()); st.srcs.clear(); st.gen += 1; st.loaded = None; st.err = None; st.wait = 0;
+        st.sent = Some(url.clone()); st.srcs.clear(); st.gen = st.gen.wrapping_add(1); st.loaded = None; st.err = None; st.wait = 0;
     }
     if st.wait == 0 {
         st.tag = st.tag.wrapping_add(1);
@@ -712,7 +759,7 @@ fn data(a: &mut App, tag: u32, r: Result<Vec<u8>, String>) {
                 st.wait = st.wait.min(RETRY);
             } else {
                 st.srcs = parse(&text, &local_of);
-                st.gen += 1;
+                st.gen = st.gen.wrapping_add(1);
                 st.loaded = Some(now);
                 st.err = None;
             }
@@ -1000,5 +1047,65 @@ mod tests {
         assert!(o.iter().any(|o| o.src == 0));
         let o = starts(&s[1..], (2026, 12, 1), (2026, 12, 31));
         assert_eq!(o, vec![days(2026, 12, 1) * 1440, days(2026, 12, 15) * 1440, days(2026, 12, 22) * 1440, days(2026, 12, 29) * 1440]);
+    }
+    #[test]
+    fn cancelled_occurrence_leaves_the_series() {
+        // How Google and Outlook write one cancelled meeting of a weekly series.
+        let s = parse(&cal("BEGIN:VEVENT\r\nUID:w1\r\nDTSTART:20261207T100000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n\
+            BEGIN:VEVENT\r\nUID:w1\r\nRECURRENCE-ID:20261214T100000\r\nDTSTART:20261214T100000\r\nSTATUS:CANCELLED\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n"), &pk);
+        assert_eq!(s.len(), 1);
+        assert_eq!(starts(&s, (2026, 12, 1), (2026, 12, 31)), vec![at(2026, 12, 7, 10, 0), at(2026, 12, 21, 10, 0), at(2026, 12, 28, 10, 0)]);
+    }
+    #[test]
+    fn month_and_day_filters() {
+        // Friday the 13th.
+        let s = parse(&cal("BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20260213\r\nRRULE:FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13\r\nEND:VEVENT\r\n"), &pk);
+        assert_eq!(starts(&s, (2026, 1, 1), (2026, 12, 31)), vec![days(2026, 2, 13) * 1440, days(2026, 3, 13) * 1440, days(2026, 11, 13) * 1440]);
+        // Every day, but only in March.
+        let s = parse(&cal("BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20260101\r\nRRULE:FREQ=DAILY;BYMONTH=3\r\nEND:VEVENT\r\n"), &pk);
+        let o = starts(&s, (2026, 1, 1), (2026, 12, 31));
+        assert_eq!((o.len(), o[0], o[30]), (31, days(2026, 3, 1) * 1440, days(2026, 3, 31) * 1440));
+        // A stray comma in BYDAY does not lose the rule.
+        assert_eq!(rule("FREQ=WEEKLY;BYDAY=MO,WE,").map(|r| r.byday), Some(vec![(0, 1), (0, 3)]));
+    }
+    #[test]
+    fn counted_series_skip_ahead_and_stop_on_time() {
+        // A thousand days from 1 January 2025: the last is 27 September 2027.
+        let s = parse(&cal("BEGIN:VEVENT\r\nDTSTART:20250101T080000Z\r\nRRULE:FREQ=DAILY;COUNT=1000\r\nEND:VEVENT\r\n"), &pk);
+        let o = starts(&s, (2027, 9, 20), (2027, 10, 10));
+        assert_eq!((o.len(), *o.last().unwrap_or(&0)), (8, at(2027, 9, 27, 13, 0)));
+        // Weekly, 100 times from Monday 5 January 2026: the last is Monday 29 November 2027.
+        let s = parse(&cal("BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20260105\r\nRRULE:FREQ=WEEKLY;INTERVAL=1;COUNT=100\r\nEND:VEVENT\r\n"), &pk);
+        assert_eq!(starts(&s, (2027, 11, 1), (2027, 12, 31)), vec![days(2027, 11, 1) * 1440, days(2027, 11, 8) * 1440, days(2027, 11, 15) * 1440, days(2027, 11, 22) * 1440, days(2027, 11, 29) * 1440]);
+        // A UTC series that ends inside the window, written to the second.
+        let s = parse(&cal("BEGIN:VEVENT\r\nDTSTART:20200101T200000Z\r\nRRULE:FREQ=DAILY;UNTIL=20261210T200000Z\r\nEND:VEVENT\r\n"), &pk);
+        let o = starts(&s, (2026, 12, 1), (2026, 12, 31));
+        assert_eq!((o.len(), o[0], *o.last().unwrap_or(&0)), (11, at(2026, 12, 1, 1, 0), at(2026, 12, 11, 1, 0)));
+    }
+    #[test]
+    fn single_events_survive_a_spent_budget() {
+        let mut body = String::new();
+        for _ in 0..400 { body.push_str("BEGIN:VEVENT\nDTSTART:19000101\nRRULE:FREQ=MONTHLY;BYDAY=MO;COUNT=10000\nEND:VEVENT\n"); }
+        body.push_str("BEGIN:VEVENT\nDTSTART:20261221T100000\nSUMMARY:Last\nEND:VEVENT\n");
+        let s = parse(&body, &pk);
+        let o = expand(&s, days(2026, 12, 1), days(2026, 12, 31), &pk);
+        assert!(o.iter().any(|o| o.src as usize == s.len() - 1));
+    }
+    #[test]
+    fn a_full_size_calendar_reads_quickly() {
+        // About 4 MB of ordinary events, many of them weekly, read and worked out for a year.
+        let mut body = String::from("BEGIN:VCALENDAR\r\n");
+        let mut i = 0;
+        while body.len() < MAX_BYTES - 400 {
+            body.push_str(&format!("BEGIN:VEVENT\r\nUID:{i}@example.com\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:2026{:02}{:02}T{:02}0000Z\r\nDTEND:2026{:02}{:02}T{:02}3000Z\r\n{}SUMMARY:Meeting number {i} about something\r\nDESCRIPTION:A longer description that is not read\\, but has to be skipped\r\nEND:VEVENT\r\n",
+                i % 12 + 1, i % 28 + 1, i % 24, i % 12 + 1, i % 28 + 1, i % 24, if i % 3 == 0 { "RRULE:FREQ=WEEKLY\r\n" } else { "" }));
+            i += 1;
+        }
+        let t = std::time::Instant::now();
+        let s = parse(&body, &pk);
+        let o = expand(&s, days(2026, 12, 19), days(2027, 12, 20), &pk);
+        assert_eq!(s.len(), MAX_EVENTS);
+        assert!(!o.is_empty() && o.len() <= MAX_OCC);
+        assert!(t.elapsed().as_millis() < 3000, "{:?}", t.elapsed());
     }
 }

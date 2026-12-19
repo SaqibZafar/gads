@@ -1,12 +1,12 @@
 # Microsoft Store listing for Sidebar Dock
 
-The Store listing is at version 0.7.1. The texts below are for the next submission, version 0.8.0: paste them into Partner Center when that package is submitted, and not before, so the live listing never describes features its package doesn't have. Later updates reuse them.
+These are the texts for the first Store submission, version 0.8.0 (0.7.1 was never submitted). Later updates reuse them.
 
 ## Properties
 
 - **Category:** Utilities & tools (subcategory: none needed)
 - **Personal information:** "Yes", this product accesses personal information. See [Personal information](#personal-information) below for the answer in full.
-- **Privacy policy URL:** https://github.com/SaqibZafar/sidebar-dock/blob/main/PRIVACY.md (publish the 0.8 policy to `main` before this submission goes in)
+- **Privacy policy URL:** https://github.com/SaqibZafar/sidebar-dock/blob/main/PRIVACY.md (the 0.8 policy is on `main`)
 - **Website:** https://github.com/SaqibZafar/sidebar-dock
 - **Support contact:** https://github.com/SaqibZafar/sidebar-dock/issues
 - **System requirements:** Windows 10 version 2004 or later, x64. Best on Windows 11.
@@ -129,32 +129,28 @@ Version 0.8.0
 
 **Search terms** (up to 7): prayer times, azan, namaz, sidebar, system monitor, gadgets, desktop widgets
 
-**Screenshots:** `packaging/store/screenshot-1.png` and `screenshot-2.png` (1920 × 1080). Replace them with 0.8 screenshots before this submission.
+**Screenshots:** `packaging/store/screenshot-1.png`, `screenshot-2.png` and `screenshot-3.png` (1920 × 1080), all of version 0.8.
 
 **Store logo:** 300 × 300 from `packaging/Assets/Square44x44Logo.targetsize-256_altform-unplated.png`, or leave the package logos to be used.
 
 ## Notes for certification
 
-Paste this into **Submission options > Notes for certification**:
+Paste this into **Submission options > Notes for certification** (Partner Center allows 2,000 characters; this is 1708):
 
-> Sidebar Dock is a desktop sidebar written in Rust. It needs runFullTrust because it is a classic Win32 program: it reserves a screen edge with the appbar API, reads processor, memory, network and disk statistics, and lists running apps so the user can end one. Ending an app always asks for confirmation, and core Windows processes are protected. The app has no account or sign-in.
+> Classic Win32 desktop sidebar in Rust. runFullTrust: it reserves a screen edge (appbar API), reads processor, memory, network and disk statistics, and lists running apps so the user can end one (always confirmed; core Windows processes protected). No account or sign-in.
 >
-> On first run the dock shows Processor, Memory, Graphics, Apps, Network and Drives. Every other widget is off until the user adds it: open settings with the gear icon, go to Settings > Widgets and click a widget's name. Its own settings then appear further down the settings page. "Arrange widgets" (at the bottom of Settings > Widgets) turns on arrange mode: drag a widget to move it, drag its corner to resize it, right-click it for sizes, move to top or hide. Settings > Position > Width sets one to four columns. Theme, style, size and animation are under Settings > Appearance; language and font under Settings > Language.
+> First run shows Processor, Memory, Graphics, Apps, Network, Drives. Other widgets are off until added: gear icon > Settings > Widgets. "Arrange widgets" there: drag to move, drag a corner to resize, right-click for sizes. Width, theme, language and font are in Settings.
 >
-> Location: prayer times are off on first install, and no location is read while they're off. When the user first adds Prayer times (Settings > Widgets > Prayer times), the app requests the Windows location capability (Windows.Devices.Geolocation) once, which shows the Windows consent prompt. If allowed, the position is used to calculate prayer times and refreshed every 3 hours. If refused, the app uses New York City and the user can pick any of about 34,000 built-in cities (GeoNames data) by country and city, offline. The position stays on the PC, except that if the user adds the Weather widget, the position rounded to two decimals is sent to the chosen weather service (see below).
+> Location: read only after the user adds Prayer times, via Windows.Devices.Geolocation, which shows the Windows consent prompt. If refused, New York City is used and any of 34,000 built-in cities can be chosen offline. It stays on the PC, except as below for Weather.
 >
-> Internet: nothing goes online until the user turns on a feature that needs it. These are every host the app can contact:
-> - api.ipify.org: the public IP address, only when the user clicks "Show public IP" on the Network widget.
-> - api.open-meteo.com (default) or api.met.no (if the user picks MET Norway as the source): the forecast for the dock's place, latitude and longitude rounded to two decimals, about every 30 minutes while the Weather widget is on the dock. Requests to MET Norway carry the app's name, version and source code address, as MET Norway's terms require. To test: add Weather; the source, country and city are in its settings card.
-> - The host of the private calendar link the user pastes (an .ics address from Outlook.com, Google Calendar or iCloud, for example outlook.live.com, calendar.google.com or an icloud.com host): read about every 30 minutes while the Calendar widget is on the dock and a link is set. To test: add Calendar, click "Calendar link" in its settings card and paste any public .ics address.
-> - api.frankfurter.dev (currency rates), api.coingecko.com (crypto prices), and finnhub.io or api.twelvedata.com (share prices, only with the user's own key): the symbols on the user's watchlist, while the Markets widget is on the dock. To test: add Markets and add a currency pair such as USD/EUR or a coin such as bitcoin from its settings card. Shares need a free key from Finnhub or Twelve Data, entered in the same card.
-> - fonts.googleapis.com and fonts.gstatic.com: only when the user picks a Google font that is not on the PC (Settings > Language > Font, under "More from Google Fonts"). The font is downloaded once and kept in %USERPROFILE%\.sidebardock\fonts.
+> Every host the app can contact, only after the user turns the feature on:
+> - api.ipify.org: "Show public IP" on Network.
+> - api.open-meteo.com or api.met.no: Weather widget, coordinates rounded to 2 decimals, every 30 min.
+> - the user's own .ics calendar link (Outlook.com, Google, iCloud): Calendar widget, every 30 min.
+> - api.frankfurter.dev, api.coingecko.com, and finnhub.io or api.twelvedata.com (user's own key): Markets widget, the watchlist symbols.
+> - fonts.googleapis.com, fonts.gstatic.com: when a Google font is picked in Settings > Language > Font.
 >
-> Links in settings (such as "Get a free Finnhub key", the weather source's name, or the project's GitHub page) open in the user's default browser; the app itself does not contact those sites. Notes, To-do, Timer, World clocks, Qibla and sun, Battery and Now playing work offline. Now playing reads the Windows media session of the app that is playing, on the PC only.
->
-> Settings, including notes, to-do items, the calendar link and a markets key, are stored in %USERPROFILE%\.sidebardock\settings.ini and kept after uninstall so a reinstall restores them; "Reset settings" in the app deletes them and the downloaded fonts, except the notes and to-do list, which it keeps. This is stated in the privacy policy.
->
-> It starts at sign-in through the package's startup task, which the user can turn off in its settings. To test the rest: add Prayer times (location prompt), try Prayer times > Choose city / Detect location, and click "Show a test notification" in Settings > Notifications.
+> Notes, To-do, Timer, World clocks, Qibla, Battery and Now playing work offline. Settings are in %USERPROFILE%\.sidebardock\settings.ini and kept after uninstall; "Reset settings" deletes them. Starts at sign-in through the package's startup task (can be turned off). To test alerts: Settings > Notifications > "Show a test notification".
 
 **Restricted capability justification for runFullTrust:**
 

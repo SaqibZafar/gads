@@ -75,8 +75,7 @@ fn paint(a: &mut App, r: R, size: Size) {
         }
         Size::M => {
             let (ix, iw, y) = (r.x + 12.0, r.w - 24.0, r.y);
-            a.g.text(t("Now playing"), ix, y + 8.0, iw * 0.6, 18.0, BODY, 600, ink, Al::L);
-            if has && !np.app.is_empty() { a.g.text(&np.app, ix + iw * 0.55, y + 8.0, iw * 0.45, 18.0, META, 400, ink2, Al::R); }
+            header(a, ix, iw, y, &np, has);
             let (sq, sy) = (34.0, y + 32.0);
             square(a, ix, sy, sq, &np, has);
             let (bw, bh, gap) = (30.0, 26.0, 6.0);
@@ -93,8 +92,7 @@ fn paint(a: &mut App, r: R, size: Size) {
         }
         Size::L => {
             let (ix, iw, y) = (r.x + 12.0, r.w - 24.0, r.y);
-            a.g.text(t("Now playing"), ix, y + 8.0, iw * 0.6, 18.0, BODY, 600, ink, Al::L);
-            if has && !np.app.is_empty() { a.g.text(&np.app, ix + iw * 0.55, y + 8.0, iw * 0.45, 18.0, META, 400, ink2, Al::R); }
+            header(a, ix, iw, y, &np, has);
             let (sq, sy) = (64.0, y + 34.0);
             square(a, ix, sy, sq, &np, has);
             let (tx, tw) = (ix + sq + 12.0, iw - sq - 12.0);
@@ -107,9 +105,20 @@ fn paint(a: &mut App, r: R, size: Size) {
             }
             let (bw, bh, gap) = (56.0, 30.0, 8.0);
             let total = 3.0 * bw + 2.0 * gap;
-            buttons(a, ix + (iw - total) / 2.0, y + 110.0, bw, bh, gap, 14.0, &np, has);
+            buttons(a, ix + (iw - total) / 2.0, y + 108.0, bw, bh, gap, 14.0, &np, has);
         }
     }
+}
+
+/// "Now playing" with the app's name on the trailing side. The name gets whatever the heading leaves (a translated
+/// heading can be long), so the two never overlap.
+fn header(a: &mut App, ix: f32, iw: f32, y: f32, np: &Now, has: bool) {
+    let (ink, ink2) = (a.th.ink, a.th.ink2);
+    let head = t("Now playing");
+    let hw = a.g.width(head, BODY, 600).min(iw);
+    a.g.text(head, ix, y + 8.0, hw + 1.0, 18.0, BODY, 600, ink, Al::L);
+    let aw = iw - hw - 10.0;
+    if has && !np.app.is_empty() && aw > 24.0 { a.g.text(&np.app, ix + iw - aw, y + 8.0, aw, 18.0, META, 400, ink2, Al::R); }
 }
 
 /// The rounded square that stands in for album art: the accent colour with a note, or the app's first letter.
@@ -276,11 +285,15 @@ fn read(s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession) 
     })
 }
 
+/// The most characters kept of a title, artist or app id.
+const MAX_FIELD: usize = 300;
+
 /// One line per field: the state and which buttons work ("playing 111"), then title, artist and the app's id.
 /// Nothing playing is the single line "none".
 fn encode(now: Option<&Now>) -> Vec<u8> {
     let Some(n) = now else { return b"none".to_vec() };
-    let one = |s: &str| s.replace(['\r', '\n'], " ").trim().to_string();
+    // An app can report any text at all; a few hundred characters is more than a line can show.
+    let one = |s: &str| s.replace(['\r', '\n'], " ").trim().chars().take(MAX_FIELD).collect::<String>();
     let b = |x: bool| if x { '1' } else { '0' };
     format!("{} {}{}{}\n{}\n{}\n{}", if n.playing { "playing" } else { "paused" }, b(n.prev), b(n.toggle), b(n.next), one(&n.title), one(&n.artist), one(&n.app)).into_bytes()
 }
@@ -303,7 +316,8 @@ pub fn app_name(id: &str) -> String {
     let id = id.trim();
     let id = id.rsplit(['\\', '/']).next().unwrap_or(id);
     let id = if id.len() > 4 && id.get(id.len() - 4..).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) { id.get(..id.len() - 4).unwrap_or(id) } else { id };
-    let last = |s: &str| s.rsplit('.').next().unwrap_or(s).to_string();
+    // The last dotted part that is not empty: "Chrome._crx_abc" keeps "Chrome", not "".
+    let last = |s: &str| s.rsplit('.').find(|p| !p.is_empty()).unwrap_or("").to_string();
     let name = match id.split_once('!') {
         // A Store app: package family, then the app's own id. The app id is the better name unless it is generic.
         Some((pkg, app)) => {
@@ -399,6 +413,17 @@ mod tests {
         assert_eq!(app_name("Pkg.Name_abc!"), "Name");
         assert_eq!(app_name("\u{0645}\u{0648}\u{0633}\u{06cc}\u{0642}\u{06cc}.exe"), "\u{0645}\u{0648}\u{0633}\u{06cc}\u{0642}\u{06cc}");
         assert!(app_name(&"x".repeat(200)).chars().count() <= 40);
+        assert_eq!(app_name("Chrome._crx_abcdefghijklmnop"), "Chrome");
+        assert_eq!(app_name("Spotify."), "Spotify");
+    }
+
+    #[test]
+    fn huge_fields_are_capped() {
+        let n = Now { title: "a".repeat(100_000), artist: "\u{0645}".repeat(5000), app: "x.exe".into(), playing: true, prev: true, toggle: true, next: true };
+        let back = decode(&encode(Some(&n))).unwrap();
+        assert_eq!(back.title.chars().count(), MAX_FIELD);
+        assert_eq!(back.artist.chars().count(), MAX_FIELD);
+        assert_eq!(back.app, "X");
     }
 
     #[test]

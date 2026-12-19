@@ -727,6 +727,25 @@ impl App {
     }
 }
 impl App {
+    /// The right-click menu of a widget in arrange mode.
+    fn card_menu(&mut self, i: usize) {
+        let Some(&(kind, size)) = self.cfg.layout.get(i) else { return };
+        let one = self.cols() == 1;
+        let mut items = vec![(t(KINDS[kind].name).to_string(), false), (String::new(), false)];
+        if !one { items.extend([(t("Small").to_string(), size == Size::S), (t("Medium").to_string(), size == Size::M), (t("Large").to_string(), size == Size::L), (String::new(), false)]); }
+        let base = items.len();
+        items.extend([(t("Move to top").to_string(), false), (t("Hide").to_string(), false)]);
+        match self.popup(&items) {
+            3 if !one => self.cfg.layout[i].1 = Size::S,
+            4 if !one => self.cfg.layout[i].1 = Size::M,
+            5 if !one => self.cfg.layout[i].1 = Size::L,
+            r if r == base + 1 => { let e = self.cfg.layout.remove(i); self.cfg.layout.insert(0, e); }
+            r if r == base + 2 => return self.act(Act::Widget(kind)),
+            _ => return,
+        }
+        self.cfg.save();
+        self.draw();
+    }
     /// The pointer moved while a widget is held in arrange mode: reorder it, or change its size.
     fn dragging(&mut self) {
         let Some(mut d) = self.drag else { return };
@@ -827,6 +846,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 a.sizing = true;
                 return LRESULT(1);
             }
+        }
+        WM_RBUTTONUP if a.arrange => {
+            // In arrange mode a right-click on a widget offers its sizes and hiding it.
+            let (x, y) = xy(lp);
+            match a.hit(x as f32 / s, y as f32 / s) { Some(Act::Drag(i)) | Some(Act::Resize(i)) | Some(Act::Order(i)) => a.card_menu(i), _ => a.menu() }
         }
         WM_RBUTTONUP | WM_NCRBUTTONUP => a.menu(),
         WM_MOUSEWHEEL => {

@@ -96,6 +96,21 @@ impl Gfx {
             Ok(())
         }
     }
+    /// Starts drawing over the last frame without wiping it, for redrawing one part. False when the size has changed
+    /// since that frame, in which case the caller must draw everything with `begin`.
+    pub fn begin_over(&mut self, w: i32, h: i32, scale: f32) -> bool {
+        if (w, h) != (self.w, self.h) || self.bits.is_null() || scale != self.scale { return false; }
+        unsafe {
+            if self.rt.BindDC(self.dc, &RECT { left: 0, top: 0, right: w, bottom: h }).is_err() { return false; }
+            self.rt.SetDpi(96.0 * scale, 96.0 * scale);
+            self.rt.BeginDraw();
+            self.rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            self.rt.SetTextRenderingParams(&self.smooth);
+        }
+        true
+    }
+    /// Wipes the area inside the current clip back to fully transparent.
+    pub fn wipe(&self) { unsafe { self.rt.Clear(Some(&cf(0))) } }
     pub fn end(&mut self) {
         unsafe {
             if self.rt.EndDraw(None, None).is_err() {

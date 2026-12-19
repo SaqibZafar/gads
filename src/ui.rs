@@ -202,6 +202,27 @@ impl App {
         }
     }
 
+    /// Redraws only the cards that have something moving, over the last full frame. Everything else on the dock is
+    /// left exactly as it was, which is what keeps animation cheap.
+    pub fn paint_moving(&mut self, h: f32) {
+        let (th, w, head) = (self.th, self.lw(), self.head());
+        let (zones, cards) = (self.zones.len(), self.cards.len());
+        for (i, r, size) in self.placed.clone() {
+            let Some(&(kind, _)) = self.cfg.layout.get(i) else { continue };
+            let (top, bottom) = (r.y.max(head), (r.y + r.h).min(h));
+            if bottom <= top || !(KINDS[kind].animated)(self) { continue; }
+            self.g.clip(r.x, top, r.w, bottom - top);
+            self.g.wipe();
+            // The bar's own background shows at a card's rounded corners, so it goes back first.
+            if self.cfg.mode != Mode::Desktop { self.g.grad(0.0, 0.0, w, h, if self.cfg.mode == Mode::Window { 8.0 } else { 0.0 }, th.bg0, th.bg1, false); }
+            (KINDS[kind].paint)(self, r, size);
+            self.g.unclip();
+        }
+        // The click zones and card outlines of the full frame still stand.
+        self.zones.truncate(zones);
+        self.cards.truncate(cards);
+    }
+
     fn header(&mut self) {
         let (th, w, slim) = (self.th, self.lw(), self.slim());
         let tm = self.hm(self.now);

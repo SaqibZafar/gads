@@ -67,7 +67,7 @@ pub struct App {
     /// Windows' own theme: light apps, and a contrast theme.
     pub win: (bool, bool),
     /// Seconds since the dock started, for animation.
-    pub anim: f32, t0: Instant, anim_on: bool, sizing: bool,
+    pub anim: f32, t0: Instant, anim_ms: u32, sizing: bool,
     /// True for screenshots: widgets show sample data and nothing goes online.
     pub demo: bool,
 }
@@ -157,7 +157,7 @@ impl App {
         d.by_mem = cfg.by_mem;
         let mut a = App {
             hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0, 0.0, 0.0),
-            confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(), th: Theme::default(), ws: Default::default(), arrange: false, drag: None, placed: vec![], view: (0.0, 0.0), win: (sys::windows_light(), sys::windows_contrast()), anim: 0.0, t0: Instant::now(), anim_on: false, sizing: false, demo: false,
+            confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(), th: Theme::default(), ws: Default::default(), arrange: false, drag: None, placed: vec![], view: (0.0, 0.0), win: (sys::windows_light(), sys::windows_contrast()), anim: 0.0, t0: Instant::now(), anim_ms: 0, sizing: false, demo: false,
             prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, loc_busy: false, loc_at: None, loc_err: None, loc_first: false, cfg,
         };
         i18n::set(&a.cfg.lang, a.cfg.numerals == 1);
@@ -409,9 +409,28 @@ impl App {
             self.cut(s);
             let b = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
             let _ = UpdateLayeredWindow(self.hwnd, None, None, Some(&SIZE { cx: w, cy: h }), Some(self.g.dc), Some(&POINT::default()), COLORREF(0), Some(&b), ULW_ALPHA);
-            // Moving pictures redraw the dock about fifteen times a second, and only while one is on screen.
+            // Moving pictures get their own timer, which runs only while one is on screen.
             let want = self.cfg.anim && !self.covered && !self.settings && !self.arrange && !power_saving() && self.cfg.layout.iter().any(|e| (KINDS[e.0].animated)(self));
-            if want != self.anim_on { self.anim_on = want; if want { SetTimer(Some(self.hwnd), 3, 66, None); } else { let _ = KillTimer(Some(self.hwnd), 3); } }
+            // Slow drifts and fades need five frames a second; only falling rain and snow get twelve.
+            let ms = if !want { 0 } else if self.cfg.has(widgets::WEATHER) && widgets::weather::quick(self) { 80 } else { 200 };
+            if ms != self.anim_ms { self.anim_ms = ms; if ms > 0 { SetTimer(Some(self.hwnd), 3, ms, None); } else { let _ = KillTimer(Some(self.hwnd), 3); } }
+        }
+    }
+    /// An animation frame: only the cards with something moving are redrawn, over the last full frame.
+    fn draw_moving(&mut self) {
+        unsafe {
+            let mut r = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut r);
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            if w <= 0 || h <= 0 { return; }
+            let s = w as f32 / self.lw();
+            if self.settings || self.arrange || self.drag.is_some() || !self.g.begin_over(w, h, s) { return self.draw(); }
+            self.anim = self.t0.elapsed().as_secs_f32();
+            self.paint_moving(h as f32 / s);
+            self.g.end();
+            if self.g.gen != self.gen { return self.draw(); } // the drawing surface was lost: start again from a full frame
+            let b = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let _ = UpdateLayeredWindow(self.hwnd, None, None, Some(&SIZE { cx: w, cy: h }), Some(self.g.dc), Some(&POINT::default()), COLORREF(0), Some(&b), ULW_ALPHA);
         }
     }
     /// 1.0, 1.15 or 1.3: the "Size" setting, which scales everything.
@@ -790,7 +809,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     let xy = |l: LPARAM| ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32);
     let s = a.g.scale;
     match m {
-        WM_TIMER if wp.0 == 3 => a.draw(),
+        WM_TIMER if wp.0 == 3 => a.draw_moving(),
         WM_TIMER => a.tick(),
         WM_NCHITTEST => {
             let (x, y) = xy(lp);

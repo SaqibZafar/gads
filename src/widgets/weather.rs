@@ -449,6 +449,9 @@ fn animated(a: &App) -> bool {
     let w = current(a).and_then(|(_, f)| f.now);
     w.is_some_and(|w| moves(w.c, a.anim))
 }
+/// True when the weather shown has quick motion (falling rain or snow, lightning), which needs more frames a second
+/// than the slow drifts and fades of everything else.
+pub fn quick(a: &App) -> bool { a.cfg.anim && current(a).and_then(|(_, f)| f.now).is_some_and(|w| matches!(w.c, Cond::Rain | Cond::Thunder | Cond::Snow)) }
 pub fn moves(c: Cond, t: f32) -> bool { c != Cond::Thunder || t.rem_euclid(12.0) >= 10.5 }
 
 // ---- the drawings: each is drawn in a 64 x 64 box and keeps its left-to-right shape in every language ----

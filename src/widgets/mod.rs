@@ -84,9 +84,9 @@ pub fn kind(id: &str) -> Option<usize> { KINDS.iter().position(|k| k.id == id) }
 /// What each widget remembers while the dock runs. A widget only touches its own field.
 #[derive(Default)]
 pub struct States {
-    pub apps: apps::State, pub battery: battery::State, pub calendar: calendar::State, pub markets: markets::State, pub media: media::State,
-    pub notes: notes::State, pub praytimes: praytimes::State, pub qibla: qibla::State, pub timer: timer::State, pub todo: todo::State,
-    pub weather: weather::State, pub world: world::State,
+    pub apps: apps::State, pub battery: battery::State, pub calendar: calendar::State, pub cpu: cpu::State, pub drives: drives::State, pub gpu: gpu::State,
+    pub markets: markets::State, pub media: media::State, pub mem: mem::State, pub network: network::State, pub notes: notes::State,
+    pub praytimes: praytimes::State, pub qibla: qibla::State, pub timer: timer::State, pub todo: todo::State, pub weather: weather::State, pub world: world::State,
 }
 
 #[cfg(test)]

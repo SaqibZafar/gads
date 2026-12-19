@@ -1,5 +1,8 @@
 //! Drives: free space and read and write speed for each.
 use super::*;
+
+#[derive(Default)]
+pub struct State {}
 use crate::ui::{bytes, rate};
 
 pub static SPEC: Spec = Spec { id: "drives", name: "Drives", height, paint, click: no_click, tick: no_tick, data: no_data, settings: no_settings, animated: still };

@@ -1,6 +1,9 @@
 //! Processor: load, speed, a minute of history and every thread.
 use super::*;
 
+#[derive(Default)]
+pub struct State {}
+
 pub static SPEC: Spec = Spec { id: "cpu", name: "Processor", height, paint, click: no_click, tick: no_tick, data: no_data, settings: no_settings, animated: still };
 
 fn height(_: &App, size: Size, _w: f32) -> f32 { match size { Size::S => 62.0, _ => 92.0 } }

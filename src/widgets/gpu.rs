@@ -1,6 +1,9 @@
 //! Graphics card: load and temperature.
 use super::*;
 
+#[derive(Default)]
+pub struct State {}
+
 pub static SPEC: Spec = Spec { id: "gpu", name: "Graphics", height, paint, click: no_click, tick: no_tick, data: no_data, settings: no_settings, animated: still };
 
 fn height(_: &App, size: Size, _w: f32) -> f32 { match size { Size::S => 62.0, _ => 58.0 } }

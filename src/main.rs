@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 #![allow(dead_code)] // while 0.8 is being built: helpers the new widgets will use
 mod data;
+mod fonts;
 mod gfx;
 mod i18n;
 mod json;
@@ -69,6 +70,17 @@ pub struct App {
     pub anim: f32, t0: Instant, anim_on: bool, sizing: bool,
     /// True for screenshots: widgets show sample data and nothing goes online.
     pub demo: bool,
+}
+/// Delivers a background thread's result to a widget on the main thread. Cheap to copy and safe to move to a thread.
+#[derive(Clone, Copy)]
+pub struct Poster(isize);
+impl Poster {
+    /// Sends `r` to the `data` function of widget `kind`, with a `tag` of the widget's choosing.
+    pub fn send(&self, kind: usize, tag: u32, r: std::result::Result<Vec<u8>, String>) {
+        if self.0 == 0 { return; }
+        let b = Box::into_raw(Box::new((kind, tag, r)));
+        unsafe { if PostMessageW(Some(HWND(self.0 as _)), WM_DATA, WPARAM(0), LPARAM(b as isize)).is_err() { drop(Box::from_raw(b)); } }
+    }
 }
 /// A drop-down entry: a choice with its id, a dividing line, or a submenu.
 pub enum Item { Pick(String, usize, bool), Line, Sub(String, Vec<Item>) }
@@ -411,10 +423,11 @@ impl App {
         let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         std::thread::spawn(move || {
             let hs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-            let r = Box::new((kind, tag, net::get_as(&url, &hs, &agent)));
-            unsafe { if PostMessageW(Some(HWND(h as _)), WM_DATA, WPARAM(0), LPARAM(Box::into_raw(r) as isize)).is_err() { } }
+            Poster(h).send(kind, tag, net::get_as(&url, &hs, &agent));
         });
     }
+    /// For a widget's own background work: hand `poster()` to a thread, and what it sends arrives in the widget's `data`.
+    pub fn poster(&self) -> Poster { Poster(if self.demo { 0 } else { self.hwnd.0 as isize }) }
     /// A searchable list near the pointer; returns the chosen row.
     pub fn pick(&mut self, title: &str, items: &[picker::Choice]) -> Option<usize> { let r = picker::pick(self.hwnd, title, items); self.mouse = (-1.0, -1.0); self.hover = None; r }
     /// A box to type text in; None when cancelled.
@@ -523,11 +536,7 @@ impl App {
             Act::City | Act::Method | Act::School => { self.choose(&a); self.clock(); }
             Act::Country => { self.choose_country(); self.clock(); }
             Act::Locate(on) => { self.cfg.locate = on; self.cfg.asked = true; self.loc_err = None; if on { self.locate() } }
-            Act::Font => {
-                let cur = self.cfg.font();
-                let items: Vec<_> = sys::FONT_NAMES.iter().enumerate().map(|(i, name)| (name.to_string(), sys::FONTS[i] == cur)).collect();
-                if let Some(i) = self.popup(&items).checked_sub(1) { self.cfg.kv.insert(format!("font.{}", self.cfg.lang), sys::FONTS[i].into()); }
-            }
+            Act::Font => fonts::choose(self),
             Act::ClockCol(i) => self.cfg.clock_col = i,
             Act::DateCol(i) => self.cfg.date_col = i,
             Act::Accent(i) => self.cfg.accent = i,

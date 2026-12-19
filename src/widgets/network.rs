@@ -1,5 +1,8 @@
 //! Network: speed down and up, a minute of history, and the PC's addresses.
 use super::*;
+
+#[derive(Default)]
+pub struct State {}
 use crate::ui::{bytes, rate};
 
 pub static SPEC: Spec = Spec { id: "net", name: "Network", height, paint, click: no_click, tick: no_tick, data: no_data, settings: no_settings, animated: still };

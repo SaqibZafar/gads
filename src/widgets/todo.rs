@@ -103,17 +103,20 @@ fn paint(a: &mut App, r: R, size: Size) {
     let open = list.iter().filter(|i| !i.done).count();
     if size == Size::S {
         let x = r.x + 10.0;
-        let (tx, tw) = (x + 23.0, r.w - 33.0);
+        // The text keeps the tile's 10 inset on its trailing side too.
+        let (tx, tw) = (x + 23.0, r.w - 43.0);
         if let Some(i) = list.iter().position(|i| !i.done) {
-            let hot = a.wz(KIND, TOGGLE + i as u32, r.x, r.y, 32.0, r.h);
-            checkbox(a, x, r.y + 17.0, false, hot);
-            let hot = a.wz(KIND, EDIT + i as u32, tx - 4.0, r.y, tw + 4.0, r.h);
+            // The checkbox and the text have zones side by side that do not overlap, so a click does what it shows.
+            let hot = a.wz(KIND, TOGGLE + i as u32, r.x, r.y, tx - 1.0 - r.x, r.h);
+            // Centred on the two lines beside it, as in the mockup.
+            checkbox(a, x, r.y + 24.0, false, hot);
+            let hot = a.wz(KIND, EDIT + i as u32, tx - 1.0, r.y, r.x + r.w - (tx - 1.0), r.h);
             a.g.text(&list[i].text, tx, r.y + 12.0, tw, 18.0, BODY, 600, if hot { th.link } else { th.ink }, Al::L);
             a.g.text(&left(open), tx, r.y + 31.0, tw, 16.0, META, 400, th.ink2, Al::L);
         } else {
             // Nothing left to do: the tile offers a new task instead.
             let hot = a.wz(KIND, ADD, r.x, r.y, r.w, r.h);
-            a.g.icon('\u{E710}', x, r.y + 17.0, 14.0, 14.0, 10.0, if hot { th.ink } else { th.link });
+            a.g.icon('\u{E710}', x, r.y + 24.0, 14.0, 14.0, 10.0, if hot { th.ink } else { th.link });
             a.g.text(t("Add a task"), tx, r.y + 12.0, tw, 18.0, BODY, 600, if hot { th.link } else { th.ink }, Al::L);
             let sub = if list.is_empty() { t("To-do").to_string() } else { left(0) };
             a.g.text(&sub, tx, r.y + 31.0, tw, 16.0, META, 400, th.ink2, Al::L);
@@ -184,6 +187,9 @@ fn click(a: &mut App, code: u32) {
             let Some(s) = a.prompt(t("Add a task"), "", false) else { return };
             let text = clean(&s);
             if text.is_empty() { return; }
+            // Read the list again: it may have changed while the box was open, and those changes must not be lost.
+            list = items(a);
+            if list.len() >= MAX_ITEMS { return; }
             list.push(Item { text, done: false });
         }
         CLEAR => list.retain(|i| !i.done),

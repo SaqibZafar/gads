@@ -2,7 +2,7 @@
 
 A light, always-on dock for Windows 11. It shows your PC's processor, memory, graphics, running apps, network and drives at the edge of your screen, and, if you add them, prayer times, weather, your calendar, notes, timers and more.
 
-It is a native program written in Rust and drawn with Direct2D. There is no browser, web view or separate runtime inside: one file, about 2.0 MB including a list of 34,000 cities.
+It is a native program written in Rust and drawn with Direct2D. There is no browser, web view or separate runtime inside: one file, about 2.5 MB including a list of 34,000 cities and 16 languages.
 
 ![Sidebar Dock on the desktop, pinned, and its settings](docs/screenshot.png)
 

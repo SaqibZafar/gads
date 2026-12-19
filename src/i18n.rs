@@ -31,7 +31,9 @@ pub fn t(s: &str) -> &str {
 /// `t` for text with values in it: `tf("{0} in {1}", &["Asr", "2 h"])`. A translation may put {0} and {1} in any order.
 pub fn tf(s: &str, args: &[&str]) -> String {
     let mut out = t(s).to_string();
-    for (i, a) in args.iter().enumerate() { out = out.replace(&format!("{{{i}}}"), a); }
+    // In a right-to-left language each value is kept whole ("3:25 PM", "Lahore"), so it can't be split or reordered by the text around it.
+    let wrap = rtl();
+    for (i, a) in args.iter().enumerate() { out = out.replace(&format!("{{{i}}}"), &if wrap { format!("{}{a}\u{202C}", if crate::gfx::has_rtl(a) { '\u{202B}' } else { '\u{202A}' }) } else { a.to_string() }); }
     out
 }
 /// Numbers in the current language's digits: "5:05" becomes "٥:٠٥" in Arabic. Use it for every number shown.
@@ -41,6 +43,8 @@ pub fn n(s: &str) -> String {
     let zero = if d == 1 { 0x0660 } else { 0x06F0 };
     s.chars().map(|c| if c.is_ascii_digit() { char::from_u32(zero + c as u32 - '0' as u32).unwrap_or(c) } else { c }).collect()
 }
+/// False for languages written in another script than Latin, where plain Latin text and digits keep the English typeface.
+pub fn latin(code: &str) -> bool { !["ar", "ur", "fa", "bn", "hi", "ru", "zh", "ja"].contains(&code) }
 pub fn rtl() -> bool { CUR.read().unwrap().as_ref().is_some_and(|c| c.rtl) }
 pub fn code() -> &'static str { CUR.read().unwrap().as_ref().map_or("en", |c| c.code) }
 /// The language Windows is set to, when it is one of ours; otherwise English.

@@ -176,6 +176,8 @@ impl App {
         let (th, w, head) = (self.th, self.lw(), self.head());
         self.view = (head, h);
         self.g.set_family(&self.cfg.font());
+        let plain = (!i18n::latin(&self.cfg.lang)).then(|| self.cfg.kv.get("font.en").cloned().unwrap_or_else(|| "Geist".into()));
+        self.g.set_plain(plain.as_deref());
         self.g.set_rtl(i18n::rtl(), w);
         self.g.shadow = !th.light && !th.hc && self.cfg.look != Look::Solid && (self.cfg.look == Look::Clear || self.cfg.tint == 0);
         if self.cfg.mode != Mode::Desktop {
@@ -527,6 +529,8 @@ impl App {
         let (cw, ix, iw) = (w - 2.0 * X, X + 12.0, w - 2.0 * X - 24.0);
         self.g.shadow = false;
         self.g.set_family(&self.cfg.font());
+        let plain = (!i18n::latin(&self.cfg.lang)).then(|| self.cfg.kv.get("font.en").cloned().unwrap_or_else(|| "Geist".into()));
+        self.g.set_plain(plain.as_deref());
         self.g.set_rtl(i18n::rtl(), w);
         self.g.fill(X, y, cw, ch, 12.0, 0xFA171C24);
         self.g.grad(X, y, cw, ch, 12.0, alpha(note.accent, 0.16), 0x00000000, true);

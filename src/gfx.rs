@@ -33,7 +33,11 @@ pub fn has_rtl(s: &str) -> bool { s.chars().any(|c| matches!(c, '\u{0590}'..='\u
 pub struct Gfx {
     f: ID2D1Factory, dw: IDWriteFactory, pub rt: ID2D1DCRenderTarget, brush: ID2D1SolidColorBrush, round: ID2D1StrokeStyle, icon_font: PCWSTR,
     pub dc: HDC, bmp: HBITMAP, pub bits: *mut u8, pub w: i32, pub h: i32, pub scale: f32,
-    fmts: HashMap<(u32, u32, Al, Face, bool), IDWriteTextFormat>, pub gen: u32, family: String, own: bool,
+    fmts: HashMap<(u32, u32, Al, Face, bool, bool), IDWriteTextFormat>, pub gen: u32, family: String, own: bool,
+    /// The typeface for text that is plain Latin letters and digits, when the main one is for another script.
+    plain: Option<String>,
+    /// The main typeface has very tall lines (Nastaliq), so its text is set a little smaller and never cut off above or below.
+    tall: bool,
     font: IDWriteFontCollection1, tnum: IDWriteTypography, smooth: IDWriteRenderingParams, pub shadow: bool,
     /// Right-to-left: every x is mirrored across `mw`, and text reads from the right.
     rtl: Cell<bool>, pub mw: f32, shift: Cell<(f32, f32)>, mem: IDWriteInMemoryFontFileLoader,
@@ -63,7 +67,7 @@ impl Gfx {
             let mut fonts = None; dw.GetSystemFontCollection(&mut fonts, false)?;
             let (mut i, mut ok) = (0, BOOL(0));
             if let Some(c) = fonts { c.FindFamilyName(w!("Segoe Fluent Icons"), &mut i, &mut ok)?; }
-            Ok(Gfx { f, dw, rt, brush, round, icon_font: if ok.as_bool() { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") }, dc: CreateCompatibleDC(None), bmp: HBITMAP::default(), bits: std::ptr::null_mut(), w: 0, h: 0, scale: 1.0, fmts: HashMap::new(), gen: 0, family: "Geist".into(), own: true, font, tnum, smooth, shadow: false, rtl: Cell::new(false), mw: 320.0, shift: Cell::new((0.0, 0.0)), mem })
+            Ok(Gfx { f, dw, rt, brush, round, icon_font: if ok.as_bool() { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") }, dc: CreateCompatibleDC(None), bmp: HBITMAP::default(), bits: std::ptr::null_mut(), w: 0, h: 0, scale: 1.0, fmts: HashMap::new(), gen: 0, family: "Geist".into(), own: true, plain: None, tall: false, font, tnum, smooth, shadow: false, rtl: Cell::new(false), mw: 320.0, shift: Cell::new((0.0, 0.0)), mem })
         }
     }
     unsafe fn target(f: &ID2D1Factory) -> Result<ID2D1DCRenderTarget> {
@@ -174,7 +178,23 @@ impl Gfx {
         if f == self.family { return; }
         self.family = f.to_string();
         self.own = self.has_own(f);
+        self.tall = self.line_ratio(f) > 1.9;
         self.fmts.clear();
+    }
+    /// The typeface for text with only Latin letters and digits. None uses the main typeface for everything.
+    pub fn set_plain(&mut self, f: Option<&str>) { if f != self.plain.as_deref() { self.plain = f.map(str::to_string); self.fmts.clear(); } }
+    /// A typeface's line height as a multiple of its size: about 1.3 for most, over 2 for Nastaliq.
+    fn line_ratio(&self, family: &str) -> f32 {
+        unsafe {
+            let name = HSTRING::from(family);
+            let (mut i, mut ok) = (0, BOOL(0));
+            let col: IDWriteFontCollection = if self.own { match self.font.cast() { Ok(c) => c, Err(_) => return 1.3 } } else { let mut c = None; let _ = self.dw.GetSystemFontCollection(&mut c, false); match c { Some(c) => c, None => return 1.3 } };
+            if col.FindFamilyName(&name, &mut i, &mut ok).is_err() || !ok.as_bool() { return 1.3; }
+            let Ok(font) = col.GetFontFamily(i).and_then(|f| f.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)) else { return 1.3 };
+            let mut m = DWRITE_FONT_METRICS::default();
+            font.GetMetrics(&mut m);
+            (m.ascent as f32 + m.descent as f32 + m.lineGap as f32) / (m.designUnitsPerEm.max(1) as f32)
+        }
     }
     /// True when the family is one this program carries itself: Geist, or a font file loaded with `load_fonts`.
     pub fn has_own(&self, family: &str) -> bool {
@@ -196,16 +216,20 @@ impl Gfx {
             self.font = f5.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?;
         }
         self.own = self.has_own(&self.family.clone());
+        self.tall = self.line_ratio(&self.family.clone()) > 1.9;
         self.fmts.clear();
         Ok(())
     }
-    fn fmt(&mut self, size: f32, wt: u32, al: Al, face: Face, rtl: bool) -> Result<IDWriteTextFormat> {
-        let k = ((size * 10.0) as u32, wt, al, face, rtl);
+    fn fmt(&mut self, size: f32, wt: u32, al: Al, face: Face, rtl: bool, plain: bool) -> Result<IDWriteTextFormat> {
+        let k = ((size * 10.0) as u32, wt, al, face, rtl, plain);
         if let Some(f) = self.fmts.get(&k) { return Ok(f.clone()); }
         unsafe {
-            let name = HSTRING::from(self.family.as_str());
+            let family = if plain { self.plain.clone().unwrap_or_default() } else { self.family.clone() };
+            let own = if plain { self.has_own(&family) } else { self.own };
+            let size = if self.tall && !plain && face == Face::Text { size * 0.86 } else { size };
+            let name = HSTRING::from(family.as_str());
             let (fam, col) = match face {
-                Face::Text if self.own => (PCWSTR(name.as_ptr()), Some(self.font.cast::<IDWriteFontCollection>()?)),
+                Face::Text if own => (PCWSTR(name.as_ptr()), Some(self.font.cast::<IDWriteFontCollection>()?)),
                 Face::Text => (PCWSTR(name.as_ptr()), None),
                 Face::Icon => (self.icon_font, None),
             };
@@ -218,6 +242,7 @@ impl Gfx {
             self.fmts.insert(k, f.clone()); Ok(f)
         }
     }
+    fn is_plain(&self, s: &str, face: Face) -> bool { face == Face::Text && self.plain.is_some() && s.chars().all(|c| (c as u32) < 0x250 || matches!(c, '\u{2000}'..='\u{22FF}')) }
     /// Text centred vertically in the given box.
     pub fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, wt: u32, c: Argb, al: Al) {
         self.put(s, x, y, w, h, size, wt, c, al, Face::Text)
@@ -226,9 +251,11 @@ impl Gfx {
     fn put(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, wt: u32, c: Argb, al: Al, face: Face) {
         let Some(l) = self.layout(s, w, h, size, wt, al, face) else { return };
         let x = self.mx(x, w);
-        if self.shadow && face == Face::Text { self.set(0x66000000); unsafe { self.rt.DrawTextLayout(v(x, y + 1.0), &l, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP) } }
+        // Tall scripts overhang their line box; cutting them at the box would slice the letters.
+        let opt = if self.tall && face == Face::Text { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
+        if self.shadow && face == Face::Text { self.set(0x66000000); unsafe { self.rt.DrawTextLayout(v(x, y + 1.0), &l, &self.brush, opt) } }
         self.set(c);
-        unsafe { self.rt.DrawTextLayout(v(x, y), &l, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP) }
+        unsafe { self.rt.DrawTextLayout(v(x, y), &l, &self.brush, opt) }
     }
     /// Figures are always tabular so changing numbers don't jitter; large sizes are set slightly tighter.
     fn layout(&mut self, s: &str, w: f32, h: f32, size: f32, wt: u32, al: Al, face: Face) -> Option<IDWriteTextLayout> {
@@ -237,7 +264,7 @@ impl Gfx {
         let mirrored = self.rtl.get() && face == Face::Text;
         let rtl = mirrored && has_rtl(s);
         let al = if mirrored && !rtl { match al { Al::L => Al::R, Al::R => Al::L, Al::C => Al::C } } else { al };
-        let f = self.fmt(size, wt, al, face, rtl).ok()?;
+        let f = self.fmt(size, wt, al, face, rtl, self.is_plain(s, face)).ok()?;
         let t: Vec<u16> = s.encode_utf16().collect();
         let all = DWRITE_TEXT_RANGE { startPosition: 0, length: t.len() as u32 };
         unsafe {
@@ -258,7 +285,7 @@ impl Gfx {
     /// Text that wraps onto as many lines as fit in the box, top-aligned.
     pub fn para(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, wt: u32, c: Argb) {
         let rtl = self.rtl.get() && has_rtl(s);
-        let Ok(f) = self.fmt(size, wt, if self.rtl.get() && !rtl { Al::R } else { Al::L }, Face::Text, rtl) else { return };
+        let Ok(f) = self.fmt(size, wt, if self.rtl.get() && !rtl { Al::R } else { Al::L }, Face::Text, rtl, self.is_plain(s, Face::Text)) else { return };
         let t: Vec<u16> = s.encode_utf16().collect();
         unsafe {
             let Ok(l) = self.dw.CreateTextLayout(&t, &f, w.max(0.0), h) else { return };

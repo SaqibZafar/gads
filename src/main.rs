@@ -174,6 +174,7 @@ impl App {
         if n <= 1 { t("Only screen").into() } else if i == 0 { t("Left screen").into() } else if i == n - 1 { t("Right screen").into() } else { tf("Screen {0} of {1}", &[&i18n::n(&(i + 1).to_string()), &i18n::n(&n.to_string())]) }
     }
     fn clock(&mut self) {
+        i18n::set(&self.cfg.lang, self.cfg.numerals == 1); // the date below is worded in the current language
         let (l, u) = unsafe { (GetLocalTime(), GetSystemTime()) };
         let day = |s: &SYSTEMTIME| prayer::julian(s.wYear as i32, s.wMonth as i32, s.wDay as i32) * 1440.0 + s.wHour as f64 * 60.0 + s.wMinute as f64;
         let tz = (day(&l) - day(&u)).round();

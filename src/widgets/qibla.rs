@@ -69,6 +69,23 @@ fn phase_name(f: f64) -> &'static str {
     }
 }
 
+/// Sunrise and sunset today in local minutes, and the PC's offset from UTC in minutes.
+/// `a.prayers[4]` is Maghrib, not sunset: some methods put Maghrib well after sunset, and the user's adjustments
+/// and the Karachi timetable's safety minutes are added to both. So the offset is worked back out of the sunrise
+/// time (the same for every method) and the sun's own times are computed again without any of that.
+fn sun_times(a: &App) -> (f64, f64, f64) {
+    let (date, lat, lon, method) = (a.date, a.cfg.lat, a.cfg.lon, a.cfg.method);
+    let extra = a.cfg.adjust[1] as f64 + if method == 0 { 1.0 } else { 0.0 };
+    let tz = sun_offset(a.prayers[1] - extra, crate::prayer::times(date, lat, lon, 0.0, 1, false)[1]);
+    let p = crate::prayer::times(date, lat, lon, tz, 1, false);
+    (p[1], p[4], tz)
+}
+/// The zone offset from a sunrise shown in local time and the same sunrise computed for UTC; 0 if either is not a number.
+fn sun_offset(local: f64, utc: f64) -> f64 {
+    let tz = (local - utc).round();
+    if tz.is_finite() && tz.abs() <= 1440.0 { tz } else { 0.0 }
+}
+
 fn height(_: &App, size: Size, _w: f32) -> f32 { match size { Size::S => 62.0, Size::M => 104.0, Size::L => 152.0 } }
 
 /// A compass rose `d` across centred on (cx, cy): ring, four ticks with "N" at the top, and an arrow along the bearing.
@@ -78,7 +95,12 @@ fn compass(a: &mut App, cx: f32, cy: f32, d: f32, b: f64) {
     let s = d / 64.0;
     let (track, dim, ink, teal, ink2) = (a.th.track, a.th.dim, a.th.ink, a.th.teal, a.th.ink2);
     let k = a.g.ltr(cx - d / 2.0, d);
-    a.g.stroke(cx - 30.5 * s, cy - 30.5 * s, 61.0 * s, 61.0 * s, 30.5 * s, track, 3.0 * s);
+    // The ring leaves a gap at the top for the "N", so the letter never sits on the line at small sizes.
+    let ring: Vec<_> = (0..=40).map(|i| {
+        let th = (24.0 + 312.0 * i as f32 / 40.0).to_radians();
+        v(cx + 30.5 * s * th.sin(), cy - 30.5 * s * th.cos())
+    }).collect();
+    a.g.line(&ring, track, 3.0 * s, None);
     for (dx, dy) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 0.0)] {
         a.g.line(&[v(cx + dx * 27.0 * s, cy + dy * 27.0 * s), v(cx + dx * 21.0 * s, cy + dy * 21.0 * s)], dim, 2.0 * s, None);
     }
@@ -152,7 +174,7 @@ fn paint(a: &mut App, r: R, size: Size) {
     a.g.text(&head, tx, y + 29.0, hw + 1.0, 20.0, BODY, 600, ink, Al::L);
     a.g.text(&far, tx + hw + 6.0, y + 29.0, tw - hw - 6.0, 20.0, META, 400, ink2, Al::L);
     a.g.fill(tx, y + 54.0, tw, 1.0, 0.0, track);
-    let (rise, set) = (a.prayers[1], a.prayers[4]);
+    let (rise, set, tz) = sun_times(a);
     for (i, (label, m)) in [(t("Sunrise"), rise), (t("Sunset"), set)].into_iter().enumerate() {
         let ry = y + 59.0 + i as f32 * 19.0;
         a.g.text(label, tx, ry, tw - 80.0, 18.0, META, 400, ink2, Al::L);
@@ -162,10 +184,11 @@ fn paint(a: &mut App, r: R, size: Size) {
     // The moon tonight and the length of the day.
     a.g.fill(ix, y + 102.0, iw, 1.0, 0.0, track);
     let (yy, mm, dd) = a.date;
-    let (f, lit) = moon(crate::prayer::julian(yy, mm, dd) + a.now / 1440.0);
+    // The phase is reckoned in UTC: the local date and time less the PC's offset.
+    let (f, lit) = moon(crate::prayer::julian(yy, mm, dd) + (a.now - tz) / 1440.0);
     moon_pic(a, ix + 30.0, y + 126.0, 11.0, f, lat < 0.0);
     a.g.text(phase_name(f), tx, y + 110.0, tw * 0.55, 18.0, BODY, 600, ink, Al::L);
-    a.g.text(&n(&tf("{0}% lit", &[&format!("{:.0}", lit * 100.0)])), tx, y + 128.0, tw * 0.55, 16.0, META, 400, ink2, Al::L);
+    a.g.text(&tf("{0}% lit", &[&n(&format!("{:.0}", lit * 100.0))]), tx, y + 128.0, tw * 0.55, 16.0, META, 400, ink2, Al::L);
     a.g.text(t("Day length"), tx + tw * 0.5, y + 110.0, tw * 0.5, 18.0, META, 400, ink2, Al::R);
     a.g.text(&span(set - rise), tx + tw * 0.4, y + 128.0, tw * 0.6, 18.0, BODY, 600, ink, Al::R);
 }
@@ -208,6 +231,19 @@ mod tests {
         // First quarter 17 Dec 2026: about half lit and waxing.
         let (f, lit) = moon(jd(2026, 12, 17));
         assert!((lit - 0.5).abs() < 0.12 && f < 0.5, "{f} {lit}");
+    }
+    #[test]
+    fn sunset_is_not_maghrib() {
+        // Lahore, 19 Dec 2026, UTC+5, Karachi method with its safety minutes and a +2 min user adjustment.
+        let (date, lat, lon) = ((2026, 12, 19), 31.5204, 74.3587);
+        let shown = crate::prayer::times(date, lat, lon, 300.0, 0, true);
+        let tz = sun_offset(shown[1] + 2.0 - 3.0, crate::prayer::times(date, lat, lon, 0.0, 1, false)[1]);
+        assert_eq!(tz, 300.0);
+        let p = crate::prayer::times(date, lat, lon, tz, 1, false);
+        // Sunset in Lahore that day is about 5:02 PM; the Karachi Maghrib shown on the prayer card is 3 min later.
+        assert!((p[4] - (17.0 * 60.0 + 2.0)).abs() <= 2.0, "sunset {}", p[4]);
+        assert_eq!(shown[4] - p[4], 3.0);
+        assert_eq!(sun_offset(f64::NAN, 0.0), 0.0);
     }
     #[test]
     fn thousands() {

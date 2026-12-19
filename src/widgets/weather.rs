@@ -164,11 +164,11 @@ pub fn load(s: &str, key: &str) -> Option<(i64, Forecast)> {
     let wx = |q: &[&str]| -> Option<Wx> { Some(Wx { t: temp_ok(q.first()?.parse().ok()?)?, c: cond(q.get(1)?)?, night: *q.get(2)? == "1" }) };
     let now = wx(&p[3].split(':').collect::<Vec<_>>())?;
     let (hi, lo) = p[4].split_once(':')?;
-    let hours = p[5].split(';').filter_map(|h| { let q: Vec<&str> = h.split(':').collect(); Some((when(q.first()?.parse().ok()?)?, wx(q.get(1..)?)?)) }).collect();
+    let hours = p[5].split(';').filter_map(|h| { let q: Vec<&str> = h.split(':').collect(); Some((when(q.first()?.parse().ok()?)?, wx(q.get(1..)?)?)) }).take(30).collect();
     let days = p[6].split(';').filter_map(|d| {
         let q: Vec<&str> = d.split(':').collect();
         Some(Day { at: when(q.first()?.parse().ok()?)?, c: cond(q.get(1)?)?, hi: temp_ok(q.get(2)?.parse().ok()?)?, lo: temp_ok(q.get(3)?.parse().ok()?)? })
-    }).collect();
+    }).take(10).collect();
     Some((when(p[1].parse().ok()?)?, Forecast { off: p[2].parse::<i64>().ok()?.clamp(-14 * 3600, 14 * 3600), now: Some(now), hi: temp_ok(hi.parse().ok()?)?, lo: temp_ok(lo.parse().ok()?)?, hours, days }))
 }
 
@@ -234,7 +234,24 @@ fn sample(a: &App) -> (i64, Forecast) {
 /// What the card shows now: the forecast and the present moment, or None when there is nothing to show.
 fn current(a: &App) -> Option<(i64, Forecast)> {
     if a.demo { return (a.kv("weather.sample") != Some("none")).then(|| sample(a)); }
-    a.ws.weather.fc.clone().map(|f| (unix(), f))
+    let now = unix();
+    a.ws.weather.fc.clone().map(|f| (now, as_of(f, a.ws.weather.at, now)))
+}
+/// The forecast as it stands at `now`. When it arrived over an hour ago (the refresh failed, or the PC slept), the
+/// hour and the day that have since come take over, so an old forecast never shows a past hour's sky as now or
+/// yesterday's high and low as today's.
+pub fn as_of(mut f: Forecast, at: i64, now: i64) -> Forecast {
+    if now - at < 3600 { return f; }
+    let hour = f.hours.iter().rev().find(|h| h.0 <= now && now - h.0 < 3600).map(|h| h.1);
+    if hour.is_some() { f.now = hour; }
+    let today = day_of(now, f.off);
+    if today != day_of(at, f.off) {
+        if let Some(d) = f.days.iter().find(|d| day_of(d.at, f.off) == today) {
+            // The present hour counts toward today's range only when it is today's, not the last moment of an older day.
+            (f.hi, f.lo) = match hour { Some(w) => (d.hi.max(w.t), d.lo.min(w.t)), None => (d.hi, d.lo) };
+        }
+    }
+    f
 }
 /// Minutes since the forecast arrived, when that is over an hour, so the card can say how old it is.
 fn stale(a: &App) -> Option<i64> {
@@ -284,13 +301,15 @@ fn paint(a: &mut App, r: R, size: Size) {
     let anim = if a.cfg.anim { Some(a.anim) } else { None };
     let place = a.cfg.place.clone();
     let old = stale(a);
+    // Arabic script is small at 11.5, so right-to-left languages set the secondary lines a size up, as in the design.
+    let sub_size = if rtl { BODY } else { META };
     if size == Size::S {
         let (x, tw) = (r.x + 10.0, r.w - 20.0 - 38.0);
         draw(&a.g, w.c, w.night, r.x + r.w - 40.0, r.y + 16.0, 30.0, anim);
         let first = old.map_or(place, ago);
-        a.g.text(&first, x, r.y + 7.0, tw, 16.0, META, 400, SUB, Al::L);
+        a.g.text(&first, x, r.y + 7.0, tw, 16.0, if old.is_some() { META } else { sub_size }, 400, SUB, Al::L);
         a.g.text(&n(&fmt_temp(w.t, f)), x, r.y + 22.0, tw, 24.0, 19.0, 600, WHITE, Al::L);
-        a.g.text(cond_name(w.c, w.night), x, r.y + 43.0, tw, 15.0, META, 400, SUB, Al::L);
+        a.g.text(cond_name(w.c, w.night), x, r.y + 43.0, tw, 15.0, sub_size, 400, SUB, Al::L);
         return;
     }
     let (ix, iw) = (r.x + 12.0, r.w - 24.0);
@@ -305,7 +324,7 @@ fn paint(a: &mut App, r: R, size: Size) {
     // The condition shares the temperature's baseline.
     a.g.text(cond_name(w.c, w.night), ix + fw + 7.0, ty + 6.0, (tw - fw - 7.0).max(0.0), 30.0, 15.0, 600, WHITE, Al::L);
     let line = tf("{0} \u{B7} High {1} \u{B7} Low {2}", &[&place, &deg(fc.hi, f, rtl), &deg(fc.lo, f, rtl)]);
-    a.g.text(&line, ix, ty + 33.0, tw, 17.0, META, 400, SUB, Al::L);
+    a.g.text(&line, ix, ty + 33.0, tw, 17.0, sub_size, 400, SUB, Al::L);
     if let Some(m) = old { a.g.text(&ago(m), ix, ty + 49.0, tw, 16.0, META, 400, 0xB8FFFFFF, Al::L); }
     if size != Size::L { return; }
     // The next hours and days, on a darker panel.
@@ -365,6 +384,8 @@ fn tick(a: &mut App) {
         (s.at, s.fc) = match cached { Some((at, f)) => (at, Some(f)), None => (0, None) };
     }
     let met = is_met(a);
+    // A damaged settings file can hold "NaN" for the place; there is nothing to ask for then.
+    if !a.cfg.lat.is_finite() || !a.cfg.lon.is_finite() { return; }
     let s = &mut a.ws.weather;
     if s.busy && now - s.tried > 120 { s.busy = false; } // a reply that never came
     let due = s.fc.is_none() || now < s.at || now - s.at >= EVERY;
@@ -425,7 +446,7 @@ fn settings(a: &mut App, y: f32) -> f32 {
 /// True while the drawing moves. The storm's bolt only moves near its flash, so the dock is not redrawn for nothing.
 fn animated(a: &App) -> bool {
     if !a.cfg.anim { return false; }
-    let w = if a.demo { sample(a).1.now } else { a.ws.weather.fc.as_ref().and_then(|f| f.now) };
+    let w = current(a).and_then(|(_, f)| f.now);
     w.is_some_and(|w| moves(w.c, a.anim))
 }
 pub fn moves(c: Cond, t: f32) -> bool { c != Cond::Thunder || t.rem_euclid(12.0) >= 10.5 }
@@ -738,6 +759,24 @@ mod tests {
         assert_eq!(f.days[1].lo, 2.0);
         assert!(parse_met("", 0, now).is_none());
         assert!(parse_met(r#"{"properties":{"timeseries":[]}}"#, 0, now).is_none());
+    }
+    #[test]
+    fn an_old_forecast_moves_on() {
+        let f = parse_open_meteo(OM).unwrap();
+        let at = 1797675300;
+        // Within the hour nothing changes.
+        assert_eq!(as_of(f.clone(), at, at + 1800), f);
+        // Three hours on, the hour that has come is shown as now: 13:00 UTC, cloudy at 9.1.
+        let g = as_of(f.clone(), at, 1797674400 + 3 * 3600 + 600);
+        assert_eq!(g.now, Some(f.hours[3].1));
+        assert_eq!((g.hi, g.lo), (f.hi, f.lo));
+        // The next morning the high and low are the new day's, not yesterday's.
+        let h = as_of(f.clone(), at, 1797724800 + 3600);
+        assert_eq!((h.hi, h.lo), (8.6, 7.2));
+        assert_eq!(h.now, f.now); // no hour that far ahead: the last known moment stays
+        // Older than every day it knows: kept as it was.
+        let old = as_of(f.clone(), at, at + 30 * 86400);
+        assert_eq!((old.hi, old.lo), (f.hi, f.lo));
     }
     #[test]
     fn temperatures() {

@@ -298,9 +298,10 @@ impl App {
                 // The order number, and a corner to resize by.
                 let label = n(&(i + 1).to_string());
                 let bw = (self.g.width(&label, 10.5, 700) + 9.0).max(17.0);
-                let hot = self.zone(r.x + 3.0, r.y + 3.0, bw + 4.0, 21.0, Act::Order(i));
-                self.g.fill(r.x + 5.0, r.y + 5.0, bw, 17.0, 8.5, if hot { mix(th.accent, !0, 0.2) } else { th.accent });
-                self.g.text(&label, r.x + 5.0, r.y + 5.0, bw, 16.0, 10.5, 700, th.on_accent, Al::C);
+                // The number sits on the card's corner, clear of its title.
+                let hot = self.zone(r.x - 6.0, r.y - 6.0, bw + 4.0, 21.0, Act::Order(i));
+                self.g.fill(r.x - 5.0, r.y - 5.0, bw, 17.0, 8.5, if hot { mix(th.accent, !0, 0.2) } else { th.accent });
+                self.g.text(&label, r.x - 5.0, r.y - 5.0, bw, 16.0, 10.5, 700, th.on_accent, Al::C);
                 if self.cols() > 1 {
                     self.zone(r.x + r.w - 18.0, r.y + r.h - 18.0, 18.0, 18.0, Act::Resize(i));
                     for k in 0..2 { let o = 4.0 + k as f32 * 4.0; self.g.line(&[v(r.x + r.w - o, r.y + r.h - 3.0), v(r.x + r.w - 3.0, r.y + r.h - o)], alpha(th.ink, 0.8), 1.5, None); }

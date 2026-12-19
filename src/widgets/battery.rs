@@ -14,14 +14,18 @@ pub struct State { last: Option<Power> }
 
 pub static SPEC: Spec = Spec { id: "battery", name: "Battery", height, paint, click: no_click, tick, data: no_data, settings: no_settings, animated: still };
 
+/// The longest time left that is believed: no laptop battery lasts two days.
+const MAX_MINS: u32 = 48 * 60;
+
 /// Turns the fields of SYSTEM_POWER_STATUS into a reading. Windows uses 255 (and -1 for the time) for "unknown",
 /// and flag 128 for "no system battery"; none of those may reach the screen as a number.
 pub fn reading(ac: u8, flag: u8, pct: u8, saver: u8, secs: u32) -> Power {
     let plugged = ac == 1;
     if flag == 255 || flag & 128 != 0 || pct > 100 { return Power::None { plugged, saver: saver == 1 }; }
     let charging = flag & 8 != 0;
-    // Windows only knows the time left while running on the battery; a zero is not a real estimate.
-    let mins = if secs == u32::MAX || secs == 0 || plugged { None } else { Some(secs.div_ceil(60)) };
+    // Windows only knows the time left while running on the battery; a zero is not a real estimate, and neither is
+    // anything past MAX_MINS (some firmware reports garbage such as 0xFFFFFFFE seconds, "1193046 h left").
+    let mins = if secs == u32::MAX || secs == 0 || plugged { None } else { Some(secs.div_ceil(60)).filter(|&m| m <= MAX_MINS) };
     Power::Battery { pct, charging, plugged, saver: saver == 1, mins }
 }
 fn read() -> Power {
@@ -80,8 +84,9 @@ fn glyph(a: &mut App, p: Power, x: f32, y: f32, w: f32, h: f32) {
             // A bolt across the middle, outlined in the card's colour so it reads over the fill and the empty part.
             let (cx, cy, s) = (x + bw / 2.0, y + h / 2.0, h * 0.42);
             let bolt = [v(cx + s * 0.15, cy - s), v(cx - s * 0.55, cy + s * 0.15), v(cx - s * 0.02, cy + s * 0.15), v(cx - s * 0.15, cy + s), v(cx + s * 0.55, cy - s * 0.15), v(cx + s * 0.02, cy - s * 0.15)];
-            let card = if a.th.light { 0xFFFFFFFF } else { 0xFF10151C };
-            a.g.line(&[bolt[0], bolt[1], bolt[2], bolt[3], bolt[4], bolt[5], bolt[0]], alpha(card, 0.9), 2.2, None);
+            // on_accent is the theme's colour for marks on a coloured fill: dark on dark themes, white on light.
+            let halo = a.th.on_accent;
+            a.g.line(&[bolt[0], bolt[1], bolt[2], bolt[3], bolt[4], bolt[5], bolt[0]], alpha(halo, 0.9), 2.2, None);
             a.g.poly(&bolt, ink);
         }
     }
@@ -153,6 +158,13 @@ mod tests {
         assert_eq!(reading(1, 1, 100, 0, u32::MAX), Power::Battery { pct: 100, charging: false, plugged: true, saver: false, mins: None });
         assert_eq!(reading(0, 2, 12, 1, u32::MAX), Power::Battery { pct: 12, charging: false, plugged: false, saver: true, mins: None });
         assert_eq!(reading(0, 1, 50, 0, 0), Power::Battery { pct: 50, charging: false, plugged: false, saver: false, mins: None });
+    }
+    #[test]
+    fn absurd_estimates_are_dropped() {
+        assert_eq!(line(reading(0, 1, 90, 0, u32::MAX - 1)), Line::OnBattery);
+        assert_eq!(line(reading(0, 1, 90, 0, 48 * 3600 + 1)), Line::OnBattery);
+        assert_eq!(line(reading(0, 1, 90, 0, 48 * 3600)), Line::Left(48 * 60));
+        assert_eq!(line(reading(0, 1, 90, 0, 1)), Line::Left(1));
     }
     #[test]
     fn no_battery_is_never_a_number() {

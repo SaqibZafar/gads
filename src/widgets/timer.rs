@@ -70,14 +70,18 @@ pub fn day_number(y: i32, m: i32, d: i32) -> i64 {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146097 + doe - 719468
 }
+/// Whether a date lies before today (today itself still counts as "is today").
+pub fn passed(at: (i32, i32, i32), today: (i32, i32, i32)) -> bool {
+    day_number(at.0, at.1, at.2) < day_number(today.0, today.1, today.2)
+}
 
 /// The countdown line: label, days to go, and the date. None when nothing is set or the day has passed.
 fn countdown(a: &App) -> Option<(String, i64, (i32, i32, i32))> {
     if a.demo { return Some((t("Ramadan").to_string(), 51, (2027, 2, 8))); }
     let at = parse_date(a.kv("timer.until")?)?;
+    if passed(at, a.date) { return None; }
     let (y, m, d) = a.date;
     let days = day_number(at.0, at.1, at.2) - day_number(y, m, d);
-    if days < 0 { return None; }
     Some((a.kv("timer.label").unwrap_or("").trim().to_string(), days, at))
 }
 /// Which wording the countdown takes: (has a name, days) folded into today, tomorrow or later.
@@ -222,12 +226,16 @@ fn click(a: &mut App, code: u32) {
         DATE => {
             let mut title = t("Date, as YYYY-MM-DD");
             let mut text = a.kv("timer.until").unwrap_or("").to_string();
-            // Ask again until the date is real or the box is cancelled; an empty box removes the countdown.
+            // Ask again until the date is real and not already past, or the box is cancelled; an empty box removes
+            // the countdown. A past date would be saved and then show nothing, which looks like the click did nothing.
             loop {
                 let Some(s) = a.prompt(title, &text, false) else { return };
                 if s.trim().is_empty() { a.del_kv("timer.until"); return; }
-                if let Some((y, m, d)) = parse_date(&s) { a.set_kv("timer.until", &format!("{y:04}-{m:02}-{d:02}")); return; }
-                title = t("Not a date. Type it like 2027-02-18");
+                match parse_date(&s) {
+                    Some((y, m, d)) if !passed((y, m, d), a.date) => { a.set_kv("timer.until", &format!("{y:04}-{m:02}-{d:02}")); return; }
+                    Some(_) => title = t("That day has passed. Type a later date"),
+                    None => title = t("Not a date. Type it like 2027-02-18"),
+                }
                 text = s;
             }
         }
@@ -315,6 +323,15 @@ mod tests {
         assert_eq!(day_number(2027, 2, 8) - day_number(2026, 12, 19), 51);
         assert_eq!(day_number(2027, 1, 1) - day_number(2026, 12, 31), 1);
         assert_eq!(day_number(1969, 12, 31), -1);
+    }
+    #[test]
+    fn past_dates() {
+        let today = (2026, 12, 19);
+        assert!(passed((2026, 12, 18), today));
+        assert!(passed((2025, 12, 31), today));
+        assert!(!passed((2026, 12, 19), today), "today is not past");
+        assert!(!passed((2026, 12, 20), today));
+        assert!(!passed((2027, 1, 1), today));
     }
     #[test]
     fn countdown_wording() {

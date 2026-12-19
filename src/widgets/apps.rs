@@ -10,21 +10,38 @@ pub struct State {}
 pub static SPEC: Spec = Spec { id: "apps", name: "Apps", height, paint, click: no_click, tick: no_tick, data: no_data, settings: no_settings, animated: still };
 
 pub const ROW: f32 = 25.0;
+/// A process name as a fallback label: "chrome.exe" becomes "chrome".
+pub fn plain(name: &str) -> String { let l = name.len(); if l > 4 && name.get(l - 4..).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) { name.get(..l - 4).unwrap_or(name).to_string() } else { name.to_string() } }
 fn height(_: &App, size: Size, _w: f32) -> f32 { match size { Size::S => 62.0, Size::M => 36.0 + 8.0 * ROW, Size::L => 36.0 + 14.0 * ROW } }
 fn paint(a: &mut App, r: R, size: Size) {
     a.card(r);
     let (ink, ink2, dim, accent, violet, amber, red, hover) = (a.th.ink, a.th.ink2, a.th.dim, a.th.accent, a.th.violet, a.th.amber, a.th.red, a.th.hover);
     let by_mem = a.d.by_mem;
     if size == Size::S {
-        // The two busiest apps, by whichever order the full list uses.
+        // The two busiest apps, by whichever order the full list uses, with the names people know them by.
         let x = r.x + 10.0;
         a.g.text(t("Apps"), x, r.y + 7.0, r.w - 20.0, 16.0, META, 400, ink2, Al::L);
-        for (i, g) in a.d.groups.iter().take(2).cloned().collect::<Vec<_>>().into_iter().enumerate() {
-            let name = a.names.get(&g.name.to_lowercase()).map(|e| e.0.clone()).unwrap_or_else(|| g.name.trim_end_matches(".exe").to_string());
+        let px = (16.0 * a.g.scale).round() as i32;
+        let top: Vec<_> = a.d.groups.iter().take(2).cloned().collect();
+        let mut budget = 1;
+        for (i, g) in top.into_iter().enumerate() {
+            let key = g.name.to_lowercase();
+            // One look-up per frame at most, as the full list does a few at a time, so no frame stalls.
+            if !a.names.contains_key(&key) && budget > 0 {
+                budget -= 1;
+                if let Some(&pid) = g.pids.first() {
+                    let (name, ic) = describe(pid, &g.name, px);
+                    let bmp = ic.and_then(|p| a.g.bitmap(&p, px as u32));
+                    a.names.insert(key.clone(), (name, bmp));
+                }
+            }
+            let (name, icon) = a.names.get(&key).cloned().unwrap_or_else(|| (plain(&g.name), None));
             let val = if by_mem { bytes(g.mem) } else { format!("{:.1}%", g.cpu) };
             let ry = r.y + 23.0 + i as f32 * 17.0;
-            a.g.text(&name, x, ry, r.w - 76.0, 17.0, META, 600, ink, Al::L);
-            a.g.text(&n(&val), r.x + r.w - 66.0, ry, 56.0, 17.0, META, 400, ink2, Al::R);
+            match icon { Some(b) => a.g.image(&b, x, ry + 2.5, 12.0), None => a.g.icon('\u{E950}', x, ry, 12.0, 17.0, 10.0, dim) }
+            let vw = a.g.width(&n(&val), META, 400).min(56.0);
+            a.g.text(&name, x + 17.0, ry, r.w - 20.0 - 17.0 - vw - 6.0, 17.0, META, 600, ink, Al::L);
+            a.g.text(&n(&val), r.x + r.w - 10.0 - vw - 2.0, ry, vw + 2.0, 17.0, META, 400, ink2, Al::R);
         }
         return;
     }
@@ -55,16 +72,16 @@ fn paint(a: &mut App, r: R, size: Size) {
     let px = (16.0 * a.g.scale).round() as i32;
     let mut budget = 5; // names and icons load a few at a time so no frame stalls
     for i in first..last {
-        let g = a.d.groups[i].clone();
+        let Some(g) = a.d.groups.get(i).cloned() else { break };
         let ry = top + i as f32 * row - a.scroll;
         let key = g.name.to_lowercase();
-        if !a.names.contains_key(&key) && budget > 0 {
+        if let (false, true, Some(&pid)) = (a.names.contains_key(&key), budget > 0, g.pids.first()) {
             budget -= 1;
-            let (name, ic) = describe(g.pids[0], &g.name, px);
+            let (name, ic) = describe(pid, &g.name, px);
             let bmp = ic.and_then(|p| a.g.bitmap(&p, px as u32));
             a.names.insert(key.clone(), (name, bmp));
         }
-        let (name, icon) = a.names.get(&key).cloned().unwrap_or((g.name.trim_end_matches(".exe").into(), None));
+        let (name, icon) = a.names.get(&key).cloned().unwrap_or_else(|| (plain(&g.name), None));
         let (zt, zb) = (ry.max(ct), (ry + row).min(cb));
         if a.confirm.as_deref() == Some(&g.name) {
             a.g.fill(r.x + 5.0, ry + 0.5, r.w - 10.0, row - 1.0, 6.0, 0xFF3A2023);
@@ -100,5 +117,17 @@ fn paint(a: &mut App, r: R, size: Size) {
     if let Some((msg, _)) = a.note.clone() {
         a.g.fill(r.x + 8.0, y + h - 34.0, r.w - 16.0, 27.0, 7.0, 0xFF4A3A14);
         a.g.text(&msg, ix + 2.0, y + h - 34.0, iw - 4.0, 27.0, META, 600, 0xFFF3F6F9, Al::L);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plain_names() {
+        assert_eq!(super::plain("chrome.exe"), "chrome");
+        assert_eq!(super::plain("Code.EXE"), "Code");
+        assert_eq!(super::plain(".exe"), ".exe");
+        assert_eq!(super::plain("System"), "System");
+        assert_eq!(super::plain("é.exe"), "é");
     }
 }

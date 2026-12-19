@@ -74,6 +74,8 @@ impl Cfg {
         let mut from_old = false;
         let text = std::fs::read_to_string(file()).ok().or_else(|| { from_old = true; old_files().iter().find_map(|f| std::fs::read_to_string(f).ok()) }).unwrap_or_default();
         c.apply(&text);
+        // Versions before 0.8 were English only, so an upgrade stays in English until the user picks a language.
+        if !text.is_empty() && !text.lines().any(|l| l.starts_with("lang=")) { c.lang = "en".into(); }
         if from_old && !text.is_empty() { c.save(); }
         if file().exists() {
             for f in old_files() { if f.exists() { let _ = std::fs::remove_file(&f); let _ = std::fs::remove_dir(f.parent().unwrap()); } }
@@ -94,7 +96,8 @@ impl Cfg {
                 "layout" => {
                     laid = true;
                     c.layout = v.split(',').filter_map(|e| { let (id, sz) = e.trim().split_once(':')?; Some((widgets::kind(id)?, match sz { "s" => Size::S, "l" => Size::L, _ => Size::M })) }).collect();
-                    c.layout.dedup_by_key(|e| e.0);
+                    let mut seen = vec![];
+                    c.layout.retain(|e| if seen.contains(&e.0) { false } else { seen.push(e.0); true });
                     continue
                 }
                 "place" => { c.place = v.trim().to_string(); continue }
@@ -162,7 +165,10 @@ impl Cfg {
             self.clock_col, self.date_col, self.accent, self.h24 as i32, self.secs as i32, self.by_mem as i32, self.x, self.y, self.h);
         let f = file();
         if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
-        let _ = std::fs::write(f, s);
+        // The file now holds notes and tasks too, so it is written beside itself and swapped in: a crash or power cut
+        // mid-write leaves the old file whole.
+        let tmp = f.with_extension("tmp");
+        if std::fs::write(&tmp, s).is_ok() && std::fs::rename(&tmp, &f).is_err() { let _ = std::fs::remove_file(&tmp); }
     }
 }
 /// Widget settings can hold any text, such as a note, so line breaks and backslashes are written as \n and \\.

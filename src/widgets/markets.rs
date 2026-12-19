@@ -347,8 +347,8 @@ fn tick(a: &mut App) {
                 };
                 if tw {
                     let syms: Vec<&str> = mine.iter().map(|e| e.sym.as_str()).collect();
-                    let url = format!("https://api.twelvedata.com/quote?symbol={}&apikey={k}", crate::net::encode(&syms.join(",")));
-                    ask(st, mine.iter().map(|e| e.key()).collect(), url, vec![]);
+                    let url = format!("https://api.twelvedata.com/quote?symbol={}", crate::net::encode(&syms.join(",")));
+                    ask(st, mine.iter().map(|e| e.key()).collect(), url, vec![("Authorization", format!("apikey {k}"))]);
                 } else {
                     for e in &mine {
                         let url = format!("https://finnhub.io/api/v1/quote?symbol={}", crate::net::encode(&e.sym));

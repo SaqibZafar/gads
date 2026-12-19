@@ -34,6 +34,7 @@ pub fn get_as(url: &str, headers: &[(&str, &str)], agent: &str) -> std::result::
             let (mut code, mut n) = (0u32, 4u32);
             let _ = WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut());
             let mut body = vec![];
+            let began = std::time::Instant::now();
             loop {
                 let mut buf = [0u8; 16384];
                 let mut got = 0u32;
@@ -41,6 +42,8 @@ pub fn get_as(url: &str, headers: &[(&str, &str)], agent: &str) -> std::result::
                 if got == 0 { break; }
                 body.extend_from_slice(&buf[..got as usize]);
                 if body.len() > MAX { return Err("The reply was too large".into()); }
+                // A server that trickles data must not hold a thread for ever.
+                if began.elapsed().as_secs() > 60 { return Err("The server was too slow".into()); }
             }
             if !(200..300).contains(&code) { return Err(format!("The server answered with error {code}")); }
             Ok(body)

@@ -77,7 +77,11 @@ fn string(b: &[u8], i: &mut usize) -> Option<String> {
                         let hex = |i: &mut usize| -> Option<u32> { let h = std::str::from_utf8(b.get(*i..*i + 4)?).ok()?; *i += 4; u32::from_str_radix(h, 16).ok() };
                         let mut u = hex(i)?;
                         // A pair of \u escapes makes one character outside the basic plane.
-                        if (0xD800..0xDC00).contains(&u) && b.get(*i..*i + 2) == Some(b"\\u") { *i += 2; let lo = hex(i)?; u = 0x10000 + ((u - 0xD800) << 10) + lo.wrapping_sub(0xDC00); }
+                        if (0xD800..0xDC00).contains(&u) {
+                            let back = *i;
+                            let lo = if b.get(*i..*i + 2) == Some(b"\\u") { *i += 2; hex(i) } else { None };
+                            match lo { Some(lo) if (0xDC00..0xE000).contains(&lo) => u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00), _ => { *i = back; u = 0xFFFD } }
+                        }
                         char::from_u32(u).unwrap_or('\u{FFFD}')
                     }
                     o => o as char,
@@ -106,5 +110,8 @@ mod tests {
     fn rejects_bad_input() {
         for s in ["", "{", "[1,", "{\"a\" 1}", "[1 2]", "tru", "{\"a\":1} x"] { assert!(J::parse(s).is_none(), "{s}"); }
         assert!(J::parse(&"[".repeat(500)).is_none());
+        // Half of a pair, or a pair whose second half is not one, becomes the replacement character.
+        assert_eq!(J::parse(r#""\ud83d\u0041""#).and_then(|j| j.str().map(str::to_string)).as_deref(), Some("\u{FFFD}A"));
+        assert_eq!(J::parse(r#""\ud83d""#).and_then(|j| j.str().map(str::to_string)).as_deref(), Some("\u{FFFD}"));
     }
 }

@@ -67,7 +67,7 @@ pub struct App {
     /// Windows' own theme: light apps, and a contrast theme.
     pub win: (bool, bool),
     /// Seconds since the dock started, for animation.
-    pub anim: f32, t0: Instant, anim_ms: u32, sizing: bool,
+    pub anim: f32, t0: Instant, anim_ms: u32, sizing: bool, away: bool,
     /// True for screenshots: widgets show sample data and nothing goes online.
     pub demo: bool,
 }
@@ -157,10 +157,12 @@ impl App {
         d.by_mem = cfg.by_mem;
         let mut a = App {
             hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0, 0.0, 0.0),
-            confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(), th: Theme::default(), ws: Default::default(), arrange: false, drag: None, placed: vec![], view: (0.0, 0.0), win: (sys::windows_light(), sys::windows_contrast()), anim: 0.0, t0: Instant::now(), anim_ms: 0, sizing: false, demo: false,
+            confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(), th: Theme::default(), ws: Default::default(), arrange: false, drag: None, placed: vec![], view: (0.0, 0.0), win: (sys::windows_light(), sys::windows_contrast()), anim: 0.0, t0: Instant::now(), anim_ms: 0, sizing: false, away: false, demo: false,
             prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, loc_busy: false, loc_at: None, loc_err: None, loc_first: false, cfg,
         };
         i18n::set(&a.cfg.lang, a.cfg.numerals == 1);
+        // A PC whose graphics card can't be read shows no graphics tile, as before, rather than an empty one.
+        if a.d.gpu.is_none() { a.cfg.layout.retain(|e| e.0 != widgets::GPU); }
         let _ = a.g.load_fonts(&sys::font_files());
         a.clock();
         Ok(a)
@@ -410,14 +412,37 @@ impl App {
             let b = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
             let _ = UpdateLayeredWindow(self.hwnd, None, None, Some(&SIZE { cx: w, cy: h }), Some(self.g.dc), Some(&POINT::default()), COLORREF(0), Some(&b), ULW_ALPHA);
             // Moving pictures get their own timer, which runs only while one is on screen.
-            let want = self.cfg.anim && !self.covered && !self.settings && !self.arrange && !power_saving() && self.cfg.layout.iter().any(|e| (KINDS[e.0].animated)(self));
+            let want = self.should_animate();
             // Slow drifts and fades need five frames a second; only falling rain and snow get twelve.
             let ms = if !want { 0 } else if self.cfg.has(widgets::WEATHER) && widgets::weather::quick(self) { 80 } else { 200 };
             if ms != self.anim_ms { self.anim_ms = ms; if ms > 0 { SetTimer(Some(self.hwnd), 3, ms, None); } else { let _ = KillTimer(Some(self.hwnd), 3); } }
         }
     }
+    /// Animation runs only while somebody can see it and nothing else is going on.
+    fn should_animate(&self) -> bool {
+        self.cfg.anim && !self.covered && !self.away && !self.settings && !self.arrange && !self.snap && !self.sizing && !power_saving()
+            && self.cfg.layout.iter().any(|e| (KINDS[e.0].animated)(self))
+    }
+    /// True when nobody can see the dock: the PC is locked or its screen saver is on, a full-screen app or a
+    /// presentation has the screen, or (for a dock on the desktop) a maximised window covers it.
+    fn unseen(&self) -> bool {
+        unsafe {
+            if let Ok(s) = SHQueryUserNotificationState() { if s == QUNS_NOT_PRESENT || s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE { return true; } }
+            if self.cfg.mode == Mode::Desktop {
+                let f = GetForegroundWindow();
+                if !f.is_invalid() && f != self.hwnd && IsZoomed(f).as_bool() && MonitorFromWindow(f, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) { return true; }
+            }
+        }
+        false
+    }
     /// An animation frame: only the cards with something moving are redrawn, over the last full frame.
     fn draw_moving(&mut self) {
+        if !self.should_animate() {
+            // Nothing should be moving any more (a full-screen app came up, the PC was locked): stop the timer.
+            self.anim_ms = 0;
+            unsafe { let _ = KillTimer(Some(self.hwnd), 3); }
+            return;
+        }
         unsafe {
             let mut r = RECT::default();
             let _ = GetWindowRect(self.hwnd, &mut r);
@@ -468,6 +493,7 @@ impl App {
         if self.cfg.locate && !self.loc_busy && self.loc_at.is_none_or(|t| t.elapsed().as_secs() > 3 * 3600) { self.locate(); }
         // Widgets keep time even under a full-screen app, so a timer still rings; only sampling and drawing stop.
         for kind in self.cfg.layout.iter().map(|e| e.0).collect::<Vec<_>>() { (KINDS[kind].tick)(self); }
+        self.away = self.unseen();
         if self.covered { return; }
         let hold = self.over_list() || self.confirm.is_some();
         self.d.tick(hold, self.cfg.has(widgets::APPS));
@@ -570,11 +596,15 @@ impl App {
             Act::H24 => self.cfg.h24 = !self.cfg.h24,
             Act::Secs => self.cfg.secs = !self.cfg.secs,
             Act::ResetSettings => unsafe {
-                if MessageBoxW(Some(self.hwnd), &HSTRING::from(t("Reset every Sidebar Dock setting, including your location, to how it was on first install?")), &HSTRING::from(t("Reset settings")), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                let ask = format!("{}\n\n{}", t("Reset every Sidebar Dock setting, including your location, to how it was on first install?"), t("Your notes and to-do list are kept."));
+                if MessageBoxW(Some(self.hwnd), &HSTRING::from(ask), &HSTRING::from(t("Reset settings")), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    // What the user wrote is not a setting: notes and tasks come through a reset.
+                    let kept: Vec<(String, String)> = self.cfg.kv.iter().filter(|(k, _)| k.starts_with("notes.") || k.starts_with("todo.")).map(|(k, v)| (k.clone(), v.clone())).collect();
                     sys::reset_settings();
                     let pos = (self.cfg.mode, self.cfg.right, self.cfg.monitor);
                     self.cfg = Cfg::load();
                     (self.cfg.mode, self.cfg.right, self.cfg.monitor) = pos; // keep the dock where it is
+                    self.cfg.kv.extend(kept);
                     self.loc_err = None;
                     self.ws = Default::default();
                     let _ = self.g.load_fonts(&sys::font_files());
@@ -785,10 +815,20 @@ impl App {
                     if score < best.0 - 0.01 { best = (score, size); }
                 }
                 self.cfg.layout[d.i].1 = best.1;
-            } else if let Some(&(j, _, _)) = self.placed.iter().find(|p| { let x = self.g.mx(p.1.x, p.1.w); p.0 != d.i && mx >= x && mx < x + p.1.w && my >= p.1.y && my < p.1.y + p.1.h }) {
-                let e = self.cfg.layout.remove(d.i);
-                self.cfg.layout.insert(j.min(self.cfg.layout.len()), e);
-                d.i = j.min(self.cfg.layout.len() - 1);
+            } else {
+                // Change places with the widget under the pointer, once: it moves again only after the pointer has
+                // left that widget, or the two would swap back and forth on every move.
+                let under = self.placed.iter().find(|p| { let x = self.g.mx(p.1.x, p.1.w); p.0 != d.i && mx >= x && mx < x + p.1.w && my >= p.1.y && my < p.1.y + p.1.h }).map(|p| p.0);
+                match under.and_then(|j| self.cfg.layout.get(j).map(|e| (j, e.0))) {
+                    Some((j, kind)) if d.over != Some(kind) => {
+                        let e = self.cfg.layout.remove(d.i);
+                        self.cfg.layout.insert(j.min(self.cfg.layout.len()), e);
+                        d.i = j.min(self.cfg.layout.len() - 1);
+                        d.over = Some(kind);
+                    }
+                    Some(_) => {}
+                    None => d.over = None,
+                }
             }
         }
         self.drag = Some(d);
@@ -846,7 +886,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             match a.hit(fx, fy) {
                 Some(Act::Drag(i)) | Some(Act::Resize(i)) => if let Some(&(_, r, _)) = a.placed.iter().find(|p| p.0 == i) {
                     let resize = a.hit(fx, fy) == Some(Act::Resize(i));
-                    a.drag = Some(Drag { i, resize, from: (fx, fy), grab: (fx - a.g.mx(r.x, r.w), fy - r.y), was: r, moved: false });
+                    a.drag = Some(Drag { i, resize, from: (fx, fy), grab: (fx - a.g.mx(r.x, r.w), fy - r.y), was: r, moved: false, over: None });
                     SetCapture(h);
                 },
                 Some(z) => a.act(z),
@@ -941,7 +981,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_TEST => a.act(Act::TestNote),
         WM_DATA => {
             let (kind, tag, r) = *Box::from_raw(lp.0 as *mut (usize, u32, std::result::Result<Vec<u8>, String>));
-            if kind < KINDS.len() { (KINDS[kind].data)(a, tag, r); a.draw(); }
+            if kind == fonts::KIND { fonts::arrived(a, r); a.tg = None; a.cfg.save(); a.draw(); }
+            else if kind < KINDS.len() { (KINDS[kind].data)(a, tag, r); a.draw(); }
         }
         WM_LOC => {
             let r = *Box::from_raw(lp.0 as *mut std::result::Result<(f64, f64), String>);
@@ -970,7 +1011,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             a.draw();
         }
         WM_DESTROY => { a.release_edge(); let _ = Shell_NotifyIconW(NIM_DELETE, &a.tray()); PostQuitMessage(0); }
-        _ if m == a.taskbar_msg && m != 0 => { a.add_tray(); a.bar = false; a.place(); }
+        _ if m == a.taskbar_msg && m != 0 => { a.add_tray(); a.bar = false; a.covered = false; a.place(); } // Explorer restarted
         _ => return DefWindowProcW(h, m, wp, lp),
     }
     LRESULT(0)

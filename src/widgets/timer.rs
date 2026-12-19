@@ -115,15 +115,18 @@ fn height(a: &App, size: Size, _w: f32) -> f32 {
     match size { Size::S => 62.0, Size::M => 76.0 + extra, Size::L => 124.0 + extra }
 }
 
-/// An outlined button, 26 tall. Returns its width so the next one can be placed beside it.
-fn button(a: &mut App, label: &str, right: f32, y: f32, code: u32) -> f32 {
-    let w = (a.g.width(label, BODY, 600) + 22.0).max(58.0);
+/// An outlined button, 26 tall, no wider than `cap`: a long translation is set smaller, then cut, before it may
+/// push the time off the card. Returns its width so the next one can be placed beside it.
+fn button(a: &mut App, label: &str, right: f32, y: f32, code: u32, cap: f32) -> f32 {
+    let natural = a.g.width(label, BODY, 600) + 22.0;
+    let size = if natural > cap { META } else { BODY };
+    let w = if natural > cap { (a.g.width(label, META, 600) + 14.0).min(cap) } else { natural.max(58.0_f32.min(cap)) };
     let x = right - w;
     let hot = a.wz(KIND, code, x, y, w, 26.0);
     let (ink, ink2, hover) = (a.th.ink, a.th.ink2, a.th.hover);
     if hot { a.g.fill(x, y, w, 26.0, 6.0, hover); }
     a.g.stroke(x + 0.5, y + 0.5, w - 1.0, 25.0, 6.0, if a.th.hc { ink } else { alpha(ink2, 0.55) }, 1.0);
-    a.g.text(label, x, y, w, 25.0, BODY, 600, ink, Al::C);
+    a.g.text(label, x + 3.0, y, w - 6.0, 25.0, size, 600, ink, Al::C);
     w
 }
 
@@ -154,9 +157,11 @@ fn paint(a: &mut App, r: R, size: Size) {
     a.g.text(&label, ix + iw - lw - 14.0, y + 8.0, lw, 16.0, META, 400, if hot { link } else { ink2 }, Al::R);
     a.g.icon('\u{E70D}', ix + iw - 10.0, y + 9.0, 10.0, 16.0, 8.0, if hot { link } else { ink2 });
     let mut bx = ix + iw;
-    bx -= button(a, t("Reset"), bx, y + 30.0, RESET) + 6.0;
+    // The time keeps its full width; the two buttons share what is left.
+    let cap = ((iw - a.g.width(&time, FIGURE, 600) - 22.0) / 2.0).max(44.0);
+    bx -= button(a, t("Reset"), bx, y + 30.0, RESET, cap) + 6.0;
     let go = if running { t("Pause") } else if used > Duration::ZERO && rest > 0 { t("Resume") } else { t("Start") };
-    bx -= button(a, go, bx, y + 30.0, START);
+    bx -= button(a, go, bx, y + 30.0, START, cap);
     a.g.text(&time, ix, y + 25.0, (bx - ix - 6.0).max(40.0), 36.0, FIGURE, 600, ink, Al::L);
     a.g.fill(ix, y + 64.0, iw, 3.0, 1.5, track);
     if frac > 0.0 { a.g.fill(ix, y + 64.0, (iw * frac).max(3.0), 3.0, 1.5, accent); }
@@ -167,8 +172,9 @@ fn paint(a: &mut App, r: R, size: Size) {
         let sw = a.ws.timer.stop;
         let (sw_used, sw_on) = if a.demo { (Duration::ZERO, false) } else { (sw.elapsed(), sw.running()) };
         let mut bx = ix + iw;
-        bx -= button(a, t("Reset"), bx, y + 90.0, SW_RESET) + 6.0;
-        bx -= button(a, if sw_on { t("Stop") } else if sw_used > Duration::ZERO { t("Resume") } else { t("Start") }, bx, y + 90.0, SW_START);
+        let cap = ((iw - 96.0) / 2.0).max(44.0);
+        bx -= button(a, t("Reset"), bx, y + 90.0, SW_RESET, cap) + 6.0;
+        bx -= button(a, if sw_on { t("Stop") } else if sw_used > Duration::ZERO { t("Resume") } else { t("Start") }, bx, y + 90.0, SW_START, cap);
         let tw = (bx - ix - 6.0).max(40.0);
         a.g.text(t("Stopwatch"), ix, y + 84.0, tw, 16.0, META, 400, ink2, Al::L);
         a.g.text(&n(&clock(sw_used.as_secs())), ix, y + 99.0, tw, 24.0, TITLE, 600, ink, Al::L);

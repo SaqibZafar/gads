@@ -41,8 +41,8 @@ pub static SPEC: Spec = Spec { id: "calendar", name: "Calendar", height, paint, 
 const KIND: usize = CALENDAR;
 
 // Caps: a calendar link is the user's own, but a broken or hostile server must not hang or exhaust the dock.
-const MAX_BYTES: usize = 4 << 20;
-const MAX_EVENTS: usize = 5000;
+const MAX_BYTES: usize = 8 << 20;
+const MAX_EVENTS: usize = 20000;
 const MAX_TEXT: usize = 200;
 const MAX_LINE: usize = 16 << 10;
 const MAX_EX: usize = 400;
@@ -132,7 +132,7 @@ pub fn normalise(s: &str) -> Option<String> {
     if s.is_empty() || s.len() > 2000 || s.chars().any(|c| c.is_whitespace() || c.is_control()) { return None; }
     let low = s.to_ascii_lowercase();
     let rest = ["webcals://", "webcal://", "https://"].iter().find(|p| low.starts_with(*p)).map(|p| &s[p.len()..]);
-    let url = match rest { Some(r) => format!("https://{r}"), None if low.starts_with("http://") => s.to_string(), None => return None };
+    let url = match rest { Some(r) => format!("https://{r}"), None if low.starts_with("http://") => format!("https://{}", &s[7..]), None => return None };
     host(&url).map(|_| url)
 }
 /// Only the host name of an address, such as "calendar.google.com": the rest of a calendar link is a secret.

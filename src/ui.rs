@@ -74,7 +74,9 @@ pub fn bytes(b: u64) -> String {
 
 /// A widget being moved or resized in arrange mode.
 #[derive(Clone, Copy)]
-pub struct Drag { pub i: usize, pub resize: bool, pub from: (f32, f32), pub grab: (f32, f32), pub was: R, pub moved: bool }
+pub struct Drag { pub i: usize, pub resize: bool, pub from: (f32, f32), pub grab: (f32, f32), pub was: R, pub moved: bool,
+    /// The kind of the widget the dragged one last changed places with, so it does not swap back and forth while the pointer stays on it.
+    pub over: Option<usize> }
 
 impl App {
     /// A time of day in the chosen clock style, without AM/PM: "3:25" or "15:25", in the language's digits.

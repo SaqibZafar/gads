@@ -597,4 +597,6 @@ pub static T: &[(&str, &str)] = &[
     ("Auckland", "Auckland"),
     ("AM", "a. m."),
     ("PM", "p. m."),
+    ("Your notes and to-do list are kept.", "Tus notas y tu lista de tareas se conservan."),
+    ("The server was too slow", "El servidor tardó demasiado"),
 ];

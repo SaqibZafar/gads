@@ -9,7 +9,6 @@ use crate::picker::{self, Choice, Extra};
 use crate::gfx::Gfx;
 use crate::{net, sys, App, Note};
 use std::path::PathBuf;
-use windows::Win32::UI::WindowsAndMessaging::{LoadCursorW, SetCursor, IDC_ARROW, IDC_WAIT};
 
 /// One line per family, most popular first: `Family Name|scripts`, with a trailing `!` when it is too large to fetch.
 static CATALOGUE: &str = include_str!("../assets/fonts.txt");
@@ -119,18 +118,33 @@ pub fn choose(a: &mut App) {
     if big.contains(&family) { return too_large(a, &family); }
     if a.demo { return; }
 
-    // The download blocks for a few seconds; the wait pointer says so.
-    unsafe { SetCursor(LoadCursorW(None, IDC_WAIT).ok()); }
-    let r = download(&family, &sys::folder().join("fonts"));
-    unsafe { SetCursor(LoadCursorW(None, IDC_ARROW).ok()); }
+    // The download can take a while on a slow connection, so it runs on its own thread; `arrived` applies the font.
+    let (p, dir, fam) = (a.poster(), sys::folder().join("fonts"), family.clone());
+    std::thread::spawn(move || {
+        let r = match download(&fam, &dir) { Ok(()) => Ok(format!("{lang}\n{fam}").into_bytes()), Err(Fail::TooLarge) => Err(format!("large\n{fam}")), Err(Fail::Other) => Err(format!("other\n{fam}")) };
+        p.send(KIND, 0, r);
+    });
+}
+/// The number the font download uses to send its result to the main thread; no widget has it.
+pub const KIND: usize = usize::MAX - 1;
+/// A font download finished: use the font, or say why not.
+pub fn arrived(a: &mut App, r: Result<Vec<u8>, String>) {
     match r {
-        Ok(()) => {
+        Ok(b) => {
+            let text = String::from_utf8_lossy(&b).to_string();
+            let Some((lang, family)) = text.split_once('\n') else { return };
             let _ = a.g.load_fonts(&sys::font_files());
-            if a.g.has_own(&family) { use_font(a, &family) }
-            else { a.notify(Note { title: t("Could not use the font").into(), body: tf("{0} was downloaded but Windows could not read it.", &[&family]), icon: '\u{E783}', accent: a.th.red }); }
+            if a.g.has_own(family) {
+                // The font is for the language it was picked in, even if the user has switched since.
+                a.cfg.kv.insert(format!("font.{lang}"), family.to_string());
+                if lang == a.cfg.lang { picker::set_style(&a.th, family, crate::i18n::rtl()); }
+            } else { a.notify(Note { title: t("Could not use the font").into(), body: tf("{0} was downloaded but Windows could not read it.", &[family]), icon: '\u{E783}', accent: a.th.red }); }
         }
-        Err(Fail::TooLarge) => too_large(a, &family),
-        Err(Fail::Other) => a.notify(Note { title: t("Could not download the font").into(), body: tf("{0} could not be downloaded. Check the connection and try again.", &[&family]), icon: '\u{E783}', accent: a.th.red }),
+        Err(e) => match e.split_once('\n') {
+            Some(("large", family)) => too_large(a, family),
+            Some((_, family)) => a.notify(Note { title: t("Could not download the font").into(), body: tf("{0} could not be downloaded. Check the connection and try again.", &[family]), icon: '\u{E783}', accent: a.th.red }),
+            None => {}
+        },
     }
 }
 /// A few words to show each typeface with. Until the words are translated, the language's own name stands in, so the

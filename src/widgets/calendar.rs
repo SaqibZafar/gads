@@ -556,7 +556,7 @@ fn paint(a: &mut App, r: R, size: Size) {
         let (y, m, _) = civil(t0);
         let (l1, l2, warn) = match ev {
             Some(e) => (e.2.clone(), if e.0 == t0 || e.0 == t0 + 1 { format!("{} \u{B7} {}", day_label(e.0, t0), e.1) } else { e.1.clone() }, false),
-            None if !link => (tf("{0} {1}", &[month_name(m), &n(&y.to_string())]), if hj { a.hijri_text() } else { wd3(wday(t0)).to_string() }, false),
+            None if !link => (month_name(m).to_string(), if hj { a.hijri_text() } else { n(&y.to_string()) }, false),
             None if !has_data && busy => (t("Loading\u{2026}").to_string(), String::new(), false),
             None if !has_data && err.is_some() => (err.map_or("", err_short).to_string(), t("Calendar").to_string(), true),
             None => (t("No events").to_string(), if hj { a.hijri_text() } else { tf("{0} {1}", &[month_name(m), &n(&y.to_string())]) }, false),
@@ -840,6 +840,14 @@ mod tests {
         assert_eq!(duration("-PT15M"), Some(-15));
         assert_eq!(duration("P1DT2H"), Some(1560));
         for bad in ["", "P", "1H", "PT", "PT1", "PTXM", "P99999999999D"] { assert_eq!(duration(bad), None, "{bad}"); }
+    }
+    #[test]
+    fn knows_a_calendar_from_a_web_page() {
+        assert!(is_calendar("BEGIN:VCALENDAR\r\nEND:VCALENDAR"));
+        assert!(is_calendar("\u{FEFF}\r\n begin:vcalendar\n"));
+        assert!(!is_calendar("<!DOCTYPE html><html>BEGIN:VCALENDAR"));
+        assert!(!is_calendar(""));
+        assert!(!is_calendar("BEGIN:VCAL"));
     }
     #[test]
     fn single_events() {

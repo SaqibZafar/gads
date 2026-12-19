@@ -68,6 +68,7 @@ pub const WEATHER: usize = 7;
 pub const CALENDAR: usize = 8;
 pub const NOTES: usize = 9;
 pub const TODO: usize = 10;
+#[allow(dead_code)] // the Qibla widget has no clickable zones, so nothing asks for its number
 pub const QIBLA: usize = 11;
 pub const TIMER: usize = 12;
 pub const WORLD: usize = 13;

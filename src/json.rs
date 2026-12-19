@@ -18,7 +18,6 @@ impl J {
     pub fn arr(&self) -> &[J] { match self { J::Arr(a) => a, _ => &[] } }
     pub fn num(&self) -> Option<f64> { match self { J::Num(n) => Some(*n), J::Str(s) => s.trim().parse().ok(), _ => None } }
     pub fn str(&self) -> Option<&str> { match self { J::Str(s) => Some(s), _ => None } }
-    pub fn bool(&self) -> Option<bool> { match self { J::Bool(b) => Some(*b), _ => None } }
 }
 fn ws(b: &[u8], i: &mut usize) { while *i < b.len() && matches!(b[*i], b' ' | b'\n' | b'\r' | b'\t') { *i += 1; } }
 fn value(b: &[u8], i: &mut usize, depth: u32) -> Option<J> {
@@ -102,7 +101,7 @@ mod tests {
         assert_eq!(j.get("a").get("b").at(1).num(), Some(2.5));
         assert_eq!(j.get("a").get("b").at(2).num(), Some(-300.0));
         assert_eq!(j.get("s").str(), Some("x\ny é 😀"));
-        assert_eq!(j.get("t").bool(), Some(true));
+        assert_eq!(j.get("t"), &J::Bool(true));
         assert_eq!(j.get("missing").get("deeper").num(), None);
         assert_eq!(j.get("a").get("b").arr().len(), 3);
     }

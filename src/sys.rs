@@ -201,7 +201,6 @@ pub fn reset_settings() { let _ = std::fs::remove_file(file()); let _ = std::fs:
 
 /// Typefaces for the dock's text. The first is built in; the rest come with Windows.
 pub const FONTS: [&str; 6] = ["Geist", "Segoe UI Variable Display", "Bahnschrift", "Cascadia Mono", "Georgia", "Consolas"];
-pub const FONT_NAMES: [&str; 6] = ["Geist (built in)", "Segoe UI", "Bahnschrift", "Cascadia Mono", "Georgia", "Consolas"];
 /// Colours for the time and the date.
 pub const COLORS: [(&str, u32); 7] = [("White", 0xFFF3F6F9), ("Blue", 0xFF7DB9FF), ("Teal", 0xFF5ED6AE), ("Gold", 0xFFF5C451), ("Rose", 0xFFFF8FA3), ("Violet", 0xFFC0A8FF), ("Silver", 0xFFAAB4C0)];
 /// Accent for bars, charts, switches and highlights.

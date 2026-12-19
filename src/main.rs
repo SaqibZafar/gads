@@ -1,5 +1,4 @@
 #![windows_subsystem = "windows"]
-#![allow(dead_code)] // while 0.8 is being built: helpers the new widgets will use
 mod data;
 mod fonts;
 mod gfx;
@@ -84,21 +83,6 @@ impl Poster {
 }
 /// A drop-down entry: a choice with its id, a dividing line, or a submenu.
 pub enum Item { Pick(String, usize, bool), Line, Sub(String, Vec<Item>) }
-/// Long lists are split by first letter, so 300 cities stay easy to scan.
-fn by_letter(mut v: Vec<(String, usize, bool)>) -> Vec<Item> {
-    v.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-    if v.len() <= 30 { return v.into_iter().map(|(s, i, on)| Item::Pick(s, i, on)).collect(); }
-    let mut out: Vec<Item> = vec![];
-    for (s, i, on) in v {
-        let k = s.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-        let label = if on { format!("{k}  \u{2022}") } else { k.clone() };
-        match out.last_mut() {
-            Some(Item::Sub(l, items)) if l.starts_with(&k) => { if on { *l = label; } items.push(Item::Pick(s, i, on)); }
-            _ => out.push(Item::Sub(label, vec![Item::Pick(s, i, on)])),
-        }
-    }
-    out
-}
 /// A notification: title, one line of detail, icon, accent colour.
 #[derive(Clone)]
 pub struct Note { pub title: String, pub body: String, pub icon: char, pub accent: u32 }

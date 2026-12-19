@@ -46,7 +46,6 @@ pub fn n(s: &str) -> String {
 /// False for languages written in another script than Latin, where plain Latin text and digits keep the English typeface.
 pub fn latin(code: &str) -> bool { !["ar", "ur", "fa", "bn", "hi", "ru", "zh", "ja"].contains(&code) }
 pub fn rtl() -> bool { CUR.read().unwrap().as_ref().is_some_and(|c| c.rtl) }
-pub fn code() -> &'static str { CUR.read().unwrap().as_ref().map_or("en", |c| c.code) }
 /// The language Windows is set to, when it is one of ours; otherwise English.
 pub fn system_lang() -> String {
     let mut b = [0u16; 85];

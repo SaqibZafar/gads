@@ -83,7 +83,7 @@ impl App {
     }
     /// The same with AM/PM where the clock uses it: "3:25 PM" or "15:25".
     pub fn hm_full(&self, m: f64) -> String {
-        if self.cfg.h24 { self.hm(m) } else { format!("{} {}", self.hm(m), t(if (m as i64).rem_euclid(1440) < 720 { "AM" } else { "PM" })) }
+        if self.cfg.h24 { self.hm(m) } else { format!("{} {}", self.hm(m), if (m as i64).rem_euclid(1440) < 720 { t("AM") } else { t("PM") }) }
     }
     /// The Hijri date in the current language, such as "9 Rajab 1448".
     pub fn hijri_text(&self) -> String {
@@ -231,7 +231,7 @@ impl App {
         let size = if slim { 36.0 } else { CLOCK };
         let tw = self.g.width(&tm, size, 500);
         let (d, hj) = (self.date_text.clone(), self.hijri_text());
-        let ampm = t(if self.now < 720.0 { "AM" } else { "PM" });
+        let ampm = if self.now < 720.0 { t("AM") } else { t("PM") };
         // The clock keeps its digits in order in every language, so it is drawn left to right and placed at the start edge.
         let cx = if slim { 12.0 } else { 16.0 };
         let k = self.g.ltr(cx, tw + 34.0);

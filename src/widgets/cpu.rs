@@ -18,10 +18,12 @@ pub fn squeeze(cores: &[f32], k: usize) -> Vec<f32> {
         cores.get(s..e).map_or(0.0, |c| c.iter().sum::<f32>() / c.len().max(1) as f32)
     }).collect()
 }
-/// The average and the highest load over the history.
+/// The average and the highest load over the history. The history starts as a minute of zeros when the dock starts,
+/// and a running processor never reads exactly 0, so the leading zeros are not counted: they would pull the average
+/// down for the first minute.
 pub fn summary<'a>(h: impl IntoIterator<Item = &'a f32>) -> (f32, f32) {
     let (mut sum, mut peak, mut count) = (0.0, 0.0f32, 0usize);
-    for &q in h { if q.is_finite() { sum += q; peak = peak.max(q); count += 1; } }
+    for &q in h.into_iter().skip_while(|&&q| q == 0.0) { if q.is_finite() { sum += q; peak = peak.max(q); count += 1; } }
     (if count == 0 { 0.0 } else { sum / count as f32 }, peak)
 }
 /// One bar per thread from `x`, `w` wide, standing on `bottom`, `h` tall; returns the width of one bar's slot.
@@ -107,5 +109,8 @@ mod tests {
     fn minute_summary() {
         assert_eq!(summary(&[]), (0.0, 0.0));
         assert_eq!(summary(&[10.0, 30.0, f32::NAN]), (20.0, 30.0));
+        // Just after the dock starts, only the readings taken so far count; a later idle 0 still does.
+        assert_eq!(summary(&[0.0, 0.0, 0.0, 12.0, 0.0, 24.0]), (12.0, 24.0));
+        assert_eq!(summary(&[0.0; 60]), (0.0, 0.0));
     }
 }

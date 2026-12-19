@@ -42,6 +42,17 @@ pub fn lift(m: f64, p: &[f64; 6]) -> f64 {
     let half = ((p[4] - p[1]) / 1440.0 * PI).cos();
     ((m - p[2]) / 1440.0 * TAU).cos() - half
 }
+/// Where the horizon goes so the whole curve stays between `top` and `bottom`: the curve always spans twice `amp`,
+/// but how much of it is above the line depends on the length of the day, so a long summer day would push the sun
+/// off the top of the card and a short winter day would push the moon into the times under it. `ay` is kept when
+/// the curve already fits, as it does for most places and seasons.
+pub fn fit(ay: f32, amp: f32, top: f32, bottom: f32, p: &[f64; 6]) -> f32 {
+    let half = ((p[4] - p[1]) / 1440.0 * PI).cos() as f32;
+    if !half.is_finite() { return ay; }
+    let (lo, hi) = (top + (1.0 - half) * amp, bottom - (1.0 + half) * amp);
+    // A box too small for the curve (it never is on the card) centres it rather than favouring one end.
+    if lo > hi { (lo + hi) / 2.0 } else { ay.max(lo).min(hi) }
+}
 pub fn is_day(now: f64, p: &[f64; 6]) -> bool { now > p[1] && now < p[4] }
 /// How strongly the stars show, 0..1: they fade in between Maghrib and Isha and out between Fajr and sunrise.
 pub fn nightness(now: f64, p: &[f64; 6]) -> f32 {
@@ -112,7 +123,9 @@ pub fn stars(count: usize) -> Vec<Star> {
 const TWINKLING: usize = 2;
 
 /// Where a curve goes on the card and how it is drawn.
-struct Curve { x: f32, w: f32, ay: f32, amp: f32, r: f32, rays: bool, marks: bool, stars: usize, sky: (f32, f32, f32, f32) }
+/// `top` and `bottom` are the highest the sun's centre and the lowest the moon's centre may go, so its rays and the
+/// moon itself stay clear of the text and inside the card.
+struct Curve { x: f32, w: f32, ay: f32, top: f32, bottom: f32, amp: f32, r: f32, rays: bool, marks: bool, stars: usize, sky: (f32, f32, f32, f32) }
 
 /// The sun's path with the part of the day (or night) already gone lit, the sun or moon on it, and stars at night.
 /// It keeps its left-to-right shape in every language.
@@ -120,8 +133,9 @@ fn curve(a: &mut App, card: R, c: Curve) {
     let (p, now) = (a.prayers, a.now);
     let (hc, moving) = (a.th.hc, a.cfg.anim && !a.th.hc);
     let t = a.anim;
+    let ay = fit(c.ay, c.amp, c.top, c.bottom, &p);
     let sx = |m: f64| c.x + (m / 1440.0) as f32 * c.w;
-    let sy = |m: f64| c.ay - lift(m, &p) as f32 * c.amp;
+    let sy = |m: f64| ay - lift(m, &p) as f32 * c.amp;
     let seg = |from: f64, to: f64| {
         let mut pts = vec![];
         let mut m = from;
@@ -142,17 +156,17 @@ fn curve(a: &mut App, card: R, c: Curve) {
             a.g.dot(bx + s.x * bw, by + s.y * bh, s.size / 2.0, alpha(0xFFFFFFFF, o * night));
         }
     }
-    a.g.fill(c.x, c.ay, c.w, 1.0, 0.0, 0x44FFFFFF);
+    a.g.fill(c.x, ay, c.w, 1.0, 0.0, 0x44FFFFFF);
     let parts = gone(now, &p);
     if !hc {
         // A soft tint between the travelled curve and the horizon: warm by day, blue at night, fading toward the line
         // by day and toward the curve at night. Drawn in thin bands, since a shape can only be filled with one colour.
         for &(s, e) in &parts {
             let mut shape = seg(s, e);
-            shape.push(v(sx(e), c.ay));
-            shape.push(v(sx(s), c.ay));
+            shape.push(v(sx(e), ay));
+            shape.push(v(sx(s), ay));
             let ys = shape.iter().map(|q| q.Y);
-            let (top, bottom) = if day { (ys.fold(c.ay, f32::min), c.ay) } else { (c.ay, ys.fold(c.ay, f32::max)) };
+            let (top, bottom) = if day { (ys.fold(ay, f32::min), ay) } else { (ay, ys.fold(ay, f32::max)) };
             let bands = ((bottom - top) / 1.5).ceil().clamp(1.0, 24.0) as usize;
             let bh = (bottom - top) / bands as f32;
             for b in 0..bands {
@@ -202,19 +216,19 @@ fn paint(a: &mut App, r: R, size: Size) {
         a.g.text(name, x, r.y + 7.0, w - cw - 4.0, 16.0, META, 400, SOFT, Al::L);
         a.g.text(&a.hm_full(at), x, r.y + 22.0, w - cw - 4.0, 22.0, 17.0, 600, WHITE, Al::L);
         a.g.text(&tf("in {0}", &[&span(left)]), x, r.y + 42.0, w, 16.0, META, 400, SOFT, Al::L);
-        curve(a, r, Curve { x: cx, w: cw, ay: r.y + 27.0, amp: 9.0, r: 3.6, rays: false, marks: false, stars: 5, sky: (cx, r.y + 6.0, cw, ch + 4.0) });
+        curve(a, r, Curve { x: cx, w: cw, ay: r.y + 27.0, top: r.y + 12.0, bottom: r.y + 40.0, amp: 9.0, r: 3.6, rays: false, marks: false, stars: 5, sky: (cx, r.y + 6.0, cw, ch + 4.0) });
         return;
     }
     a.g.text(&tf("{0} in {1}", &[name, &span(left)]), ix, r.y + 9.0, iw - 98.0, 24.0, TITLE, 600, WHITE, Al::L);
     if size == Size::L {
         a.g.text(&tf("Azan {0}, {1}", &[&a.hm_full(at), &a.cfg.place]), ix, r.y + 33.0, iw, 16.0, META, 400, SOFT, Al::L);
         // The same curve at full width, with a mark at each prayer time.
-        curve(a, r, Curve { x: ix, w: iw, ay: r.y + 92.0, amp: 24.0, r: 7.0, rays: true, marks: true, stars: 12, sky: (ix, r.y + 56.0, iw, 72.0) });
+        curve(a, r, Curve { x: ix, w: iw, ay: r.y + 92.0, top: r.y + 64.0, bottom: r.y + 133.0, amp: 24.0, r: 7.0, rays: true, marks: true, stars: 12, sky: (ix, r.y + 56.0, iw, 72.0) });
     } else {
         a.g.text(&tf("Azan {0}, {1}", &[&a.hm_full(at), &a.cfg.place]), ix, r.y + 33.0, iw - 110.0, 16.0, META, 400, SOFT, Al::L);
         let (aw, ay) = (96.0, r.y + 32.0);
         let ax = ix + iw - aw;
-        curve(a, r, Curve { x: ax, w: aw, ay, amp: 17.0, r: 5.0, rays: true, marks: false, stars: 8, sky: (ax, r.y + 5.0, aw, 50.0) });
+        curve(a, r, Curve { x: ax, w: aw, ay, top: r.y + 18.0, bottom: r.y + 53.5, amp: 17.0, r: 5.0, rays: true, marks: false, stars: 8, sky: (ax, r.y + 5.0, aw, 50.0) });
     }
     let ty = r.y + r.h - 48.0;
     let cw = (iw + 8.0) / 6.0;
@@ -314,6 +328,24 @@ mod tests {
         assert!(lift(P[4], &P).abs() < 0.02);
         assert!(lift(P[2], &P) > 0.0 && lift(0.0, &P) < 0.0);
         assert!(is_day(816.0, &P) && !is_day(1290.0, &P) && !is_day(210.0, &P));
+    }
+    #[test]
+    fn the_curve_stays_on_the_card_in_every_season() {
+        // Lahore in December fits as the card has always drawn it, so the medium card does not move.
+        assert_eq!(fit(32.0, 17.0, 18.0, 53.5, &P), 32.0);
+        // A long summer day lowers the line so the sun stays clear of the card's top; a short winter day raises it
+        // so the moon stays clear of the times. Either way the whole curve is inside the box.
+        let summer = [97.0, 241.0, 725.0, 1050.0, 1205.0, 1346.0];
+        let winter = [384.0, 567.0, 725.0, 773.0, 879.0, 1059.0];
+        for q in [&summer, &winter, &P] {
+            let ay = fit(32.0, 17.0, 18.0, 53.5, q);
+            let (hi, lo) = (ay - lift(q[2], q) as f32 * 17.0, ay - lift(q[2] + 720.0, q) as f32 * 17.0);
+            assert!(hi >= 18.0 - 1e-3 && lo <= 53.5 + 1e-3, "{hi} {lo}");
+        }
+        assert!(fit(32.0, 17.0, 18.0, 53.5, &summer) > 32.0 && fit(32.0, 17.0, 18.0, 53.5, &winter) < 32.0);
+        // Times that cannot be worked out leave the line where it was, and a box too small never panics.
+        assert_eq!(fit(32.0, 17.0, 18.0, 53.5, &[f64::NAN; 6]), 32.0);
+        assert!(fit(32.0, 17.0, 30.0, 31.0, &P).is_finite());
     }
     #[test]
     fn stars_fade_with_dusk_and_dawn() {

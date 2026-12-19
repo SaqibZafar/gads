@@ -27,8 +27,6 @@ pub fn get_as(url: &str, headers: &[(&str, &str)], agent: &str) -> std::result::
         let r = if c.is_null() { std::ptr::null_mut() } else { WinHttpOpenRequest(c, w!("GET"), PCWSTR(path.as_ptr()), None, None, std::ptr::null(), if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) }) };
         let out = (|| {
             if r.is_null() { return Err(fail("Could not reach the server")); }
-            let all: u32 = 3; // gzip and deflate
-            let _ = WinHttpSetOption(Some(r as _), WINHTTP_OPTION_DECOMPRESSION, Some(std::slice::from_raw_parts(&all as *const _ as *const u8, 4)));
             let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
             let extra: Vec<u16> = extra.encode_utf16().collect();
             WinHttpSendRequest(r, if extra.is_empty() { None } else { Some(&extra) }, None, 0, 0, 0).map_err(|_| fail("Could not reach the server"))?;
@@ -62,4 +60,24 @@ mod tests {
     fn encodes_addresses() { assert_eq!(super::encode("New York/é"), "New%20York%2F%C3%A9"); }
     #[test]
     fn refuses_other_schemes() { assert!(super::get("file:///c:/windows/win.ini", &[]).is_err()); assert!(super::get("not an address", &[]).is_err()); }
+}
+/// Checks the services the widgets rely on are reachable. Not part of the normal test run: `cargo test live -- --ignored --nocapture`.
+#[cfg(test)]
+mod live {
+    #[test]
+    #[ignore]
+    fn services_answer() {
+        let met = concat!("SidebarDock/", env!("CARGO_PKG_VERSION"), " github.com/SaqibZafar/sidebar-dock");
+        for (u, agent) in [
+            ("https://api.open-meteo.com/v1/forecast?latitude=51.51&longitude=-0.13&current=temperature_2m", super::AGENT),
+            ("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=51.51&lon=-0.13", met),
+            ("https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR", super::AGENT),
+            ("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd", super::AGENT),
+            ("https://fonts.googleapis.com/css2?family=Gulzar", "SidebarDock"),
+        ] {
+            let r = super::get_as(u, &[], agent);
+            println!("{} {u}", match &r { Ok(b) => format!("OK {} bytes", b.len()), Err(e) => format!("ERR {e}") });
+            assert!(r.is_ok(), "{u}");
+        }
+    }
 }

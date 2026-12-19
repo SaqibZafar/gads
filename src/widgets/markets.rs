@@ -40,11 +40,17 @@ impl Fail {
             Fail::Limit => t("Too many requests, trying later").into(),
             Fail::NotFound => t("Not found").into(),
             Fail::Offline => t("No connection").into(),
+            Fail::Code(0) => t("The service sent an error").into(),
             Fail::Code(c) => tf("Error {0}", &[&n(&c.to_string())]),
             // The service's own words, cut short: they are English and can be long.
             Fail::Said(s) => s.chars().take(60).collect(),
         }
     }
+}
+/// The service's own error words, kept to one plain line; an empty message becomes a general error.
+pub fn said(s: &str) -> Fail {
+    let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+    if s.is_empty() { Fail::Code(0) } else { Fail::Said(s) }
 }
 /// Reads the dock's network error ("The server answered with error 401") as a reason the user can act on.
 pub fn fail_from(e: &str) -> Fail {
@@ -233,7 +239,7 @@ pub fn parse_crypto(body: &str) -> Option<Vec<(String, Got)>> {
 /// Finnhub `/quote`: `{"c":261.74,"d":2.29,"dp":0.88,"pc":259.45,"t":1582641000}`. An unknown symbol answers with zeros.
 pub fn parse_finnhub(body: &str) -> Result<Got, Fail> {
     let j = J::parse(body).ok_or(Fail::Offline)?;
-    if let Some(e) = j.get("error").str() { return Err(Fail::Said(e.to_string())); }
+    if let Some(e) = j.get("error").str() { return Err(said(e)); }
     let price = j.get("c").num().filter(|x| x.is_finite() && *x > 0.0).ok_or(Fail::NotFound)?;
     let prev = j.get("pc").num().filter(|x| x.is_finite() && *x > 0.0);
     let pct = j.get("dp").num().or_else(|| prev.map(|p| (price - p) / p * 100.0));
@@ -244,7 +250,7 @@ fn twelve_one(q: &J) -> Result<Got, Fail> {
     if q.get("status").str() == Some("error") || q.get("code").num().is_some() {
         return Err(match q.get("code").num().map(|c| c as u32) {
             Some(401) => Fail::BadKey, Some(403) => Fail::Plan, Some(429) => Fail::Limit, Some(400 | 404) => Fail::NotFound,
-            _ => Fail::Said(q.get("message").str().unwrap_or("").to_string()),
+            c => match q.get("message").str().map(said) { Some(Fail::Code(0)) | None => Fail::Code(c.unwrap_or(0)), Some(f) => f },
         });
     }
     let price = q.get("close").num().filter(|x| x.is_finite() && *x > 0.0).ok_or(Fail::NotFound)?;
@@ -266,8 +272,9 @@ fn unix() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_E
 pub fn interval(class: Class, twelve: bool, shares: usize) -> u32 {
     match class { Class::Fx => 3600, Class::Crypto => 300, Class::Stock if twelve => 300u32.max(shares as u32 * 120), Class::Stock => 300 }
 }
-/// Figures older than this many seconds are shown as stale.
-fn stale_after(class: Class) -> u64 { interval(class, false, 0) as u64 * 3 }
+/// Figures older than three refreshes are shown as stale; Twelve Data's slower pace for many shares counts.
+pub fn stale_after(class: Class, twelve: bool, shares: usize) -> u64 { interval(class, twelve, shares) as u64 * 3 }
+fn share_count(l: &[Entry]) -> usize { l.iter().filter(|e| e.class == Class::Stock).count() }
 
 fn quote_mut<'a>(st: &'a mut State, key: &str) -> &'a mut Quote {
     let i = match st.quotes.iter().position(|q| q.key == key) { Some(i) => i, None => { st.quotes.push(Quote { key: key.to_string(), ..Default::default() }); st.quotes.len() - 1 } };
@@ -357,9 +364,18 @@ fn tick(a: &mut App) {
     }
 }
 
+/// A service's own error words are drawn on the card, so the key is taken out of them in case a service repeats it.
+pub fn hide_key(r: Result<Got, Fail>, key: Option<&str>) -> Result<Got, Fail> {
+    match (r, key) {
+        (Err(Fail::Said(s)), Some(k)) if !k.is_empty() && s.contains(k) => Err(said(&s.replace(k, "\u{2026}"))),
+        (r, _) => r,
+    }
+}
+
 fn data(a: &mut App, tag: u32, r: Result<Vec<u8>, String>) {
     let now_min = a.now;
     let tw = twelve(a);
+    let key = a.kv("markets.key").map(str::to_string);
     let st = &mut a.ws.markets;
     let Some(i) = st.asked.iter().position(|x| x.0 == tag) else { return };
     let (_, keys) = st.asked.remove(i);
@@ -393,10 +409,10 @@ fn data(a: &mut App, tag: u32, r: Result<Vec<u8>, String>) {
             let syms: Vec<String> = keys.iter().map(|k| k.strip_prefix("stock:").unwrap_or("").to_string()).collect();
             for (s, r) in parse_twelve(&body, &syms) {
                 if r == Err(Fail::Limit) { st.wait[class.ix()] = st.wait[class.ix()].max(900); }
-                put(st, &format!("stock:{s}"), r, now_min);
+                put(st, &format!("stock:{s}"), hide_key(r, key.as_deref()), now_min);
             }
         }
-        Class::Stock => put(st, &keys[0], parse_finnhub(&body), now_min),
+        Class::Stock => put(st, &keys[0], hide_key(parse_finnhub(&body), key.as_deref()), now_min),
     }
 }
 
@@ -428,7 +444,9 @@ fn rows(a: &App) -> Vec<Row> {
         ];
     }
     let now = unix();
-    list(a).into_iter().map(|e| {
+    let l = list(a);
+    let (tw, shares) = (twelve(a), share_count(&l));
+    l.into_iter().map(|e| {
         let q = a.ws.markets.quotes.iter().find(|q| q.key == e.key());
         let sym = match (e.class, q) { (Class::Crypto, Some(q)) if !q.sym.is_empty() => q.sym.clone(), _ => e.sym.clone() };
         let name = match (e.class, q) {
@@ -437,20 +455,25 @@ fn rows(a: &App) -> Vec<Row> {
             _ => String::new(),
         };
         let Some(q) = q else { return Row { sym, name, price: None, pct: None, hist: vec![], msg: Some(t("Loading\u{2026}").into()), stale: false } };
-        let stale = q.price.is_some() && (q.fail.is_some() || now.saturating_sub(q.at) > stale_after(e.class));
+        let stale = q.price.is_some() && (q.fail.is_some() || now.saturating_sub(q.at) > stale_after(e.class, tw, shares));
         let msg = if q.price.is_none() { Some(q.fail.as_ref().map_or_else(|| t("Loading\u{2026}").to_string(), Fail::text)) } else { None };
         Row { sym, name, price: q.price, pct: q.pct, hist: q.hist.clone(), msg, stale }
     }).collect()
 }
 
-/// When the newest figures arrived (minutes after midnight), and whether any line is out of date; for "Updated 3:40 PM".
+/// When the figures arrived (minutes after midnight), and whether any line is out of date; for "Updated 3:40 PM".
+/// With a line out of date it is the oldest such line's time, so the label says how old the old figures are.
 fn updated(a: &App) -> Option<(f64, bool)> {
     if a.demo { return Some((a.now, false)); }
     let now = unix();
     let l = list(a);
+    let (tw, shares) = (twelve(a), share_count(&l));
     let qs: Vec<&Quote> = a.ws.markets.quotes.iter().filter(|q| q.price.is_some() && l.iter().any(|e| e.key() == q.key)).collect();
-    let stale = qs.iter().any(|q| q.fail.is_some() || parse_entry(&q.key).is_some_and(|e| now.saturating_sub(q.at) > stale_after(e.class)));
-    qs.iter().max_by_key(|q| q.at).map(|q| (q.at_min, stale))
+    let is_stale = |q: &Quote| q.fail.is_some() || parse_entry(&q.key).is_some_and(|e| now.saturating_sub(q.at) > stale_after(e.class, tw, shares));
+    match qs.iter().filter(|q| is_stale(q)).min_by_key(|q| q.at) {
+        Some(q) => Some((q.at_min, true)),
+        None => qs.iter().max_by_key(|q| q.at).map(|q| (q.at_min, false)),
+    }
 }
 fn has_crypto(a: &App) -> bool { !a.demo && list(a).iter().any(|e| e.class == Class::Crypto) }
 
@@ -499,7 +522,7 @@ fn paint(a: &mut App, r: R, size: Size) {
         if let (Some(p), None) = (row.price, &row.msg) {
             let s = n(&fmt_price(p));
             let pw = w - 52.0;
-            let size = if a.g.width(&s, 17.0, 600) <= pw { 17.0 } else { VALUE };
+            let size = if a.g.width(&s, 15.0, 600) <= pw { 15.0 } else { VALUE };
             a.g.text(&s, x, r.y + 22.0, pw, 22.0, size, 600, if row.stale { ink2 } else { ink }, Al::L);
             if let Some(c) = row.pct { let col = tone(a, Some(c), &row.hist); a.g.text(&n(&fmt_pct(c)), x, r.y + 42.0, pw, 14.0, META, 400, col, Al::L); }
             let col = line_tone(a, row);
@@ -599,6 +622,13 @@ const SITE_CRYPTO: u32 = 105;
 const SITE_SHARES: u32 = 106;
 const REMOVE: u32 = 200;
 
+/// After the key or the share service changes: drop the share figures, ignore any reply still on its way
+/// (it was asked with the old key or of the other service), and ask again at the next tick.
+fn forget_shares(st: &mut State) {
+    st.quotes.retain(|q| !q.key.starts_with("stock:"));
+    st.asked.retain(|(_, ks)| !ks.iter().any(|k| k.starts_with("stock:")));
+    st.wait[Class::Stock.ix()] = 0;
+}
 fn click(a: &mut App, code: u32) {
     let mut l = list(a);
     match code {
@@ -618,7 +648,7 @@ fn click(a: &mut App, code: u32) {
             // A key belongs to one service: it is never sent to the other.
             a.del_kv("markets.key");
             if pick == 2 { a.set_kv("markets.src", "twelve"); } else { a.del_kv("markets.src"); }
-            a.ws.markets.quotes.retain(|q| !q.key.starts_with("stock:"));
+            forget_shares(&mut a.ws.markets);
         }
         KEY => {
             let title = if twelve(a) { t("Your Twelve Data key (empty to remove)") } else { t("Your Finnhub key (empty to remove)") };
@@ -627,7 +657,7 @@ fn click(a: &mut App, code: u32) {
             if s.is_empty() { a.del_kv("markets.key"); }
             else if valid_key(s) { a.set_kv("markets.key", s); }
             else { a.note = Some((t("That key doesn't look right").to_string(), std::time::Instant::now())); return; }
-            a.ws.markets.quotes.retain(|q| !q.key.starts_with("stock:"));
+            forget_shares(&mut a.ws.markets);
         }
         GET_KEY => crate::open_url(if twelve(a) { "https://twelvedata.com/pricing" } else { "https://finnhub.io/register" }),
         SITE_FX => crate::open_url("https://frankfurter.dev"),
@@ -837,6 +867,33 @@ mod tests {
         // Eight shares a refresh at Twelve Data stay under its 800 a day.
         let every = interval(Class::Stock, true, 8);
         assert!(86400 / every * 8 <= 800);
+    }
+    #[test]
+    fn service_words_are_tidied_and_never_show_the_key() {
+        assert_eq!(said("  bad\r\nthing "), Fail::Said("bad  thing".into()));
+        assert_eq!(said(" "), Fail::Code(0));
+        assert_eq!(parse_finnhub(r#"{"error":""}"#), Err(Fail::Code(0)));
+        assert_eq!(parse_twelve(r#"{"code":500,"status":"error"}"#, &["MSFT".into()])[0].1, Err(Fail::Code(500)));
+        assert_eq!(hide_key(Err(Fail::Said("key abc123 is wrong".into())), Some("abc123")), Err(Fail::Said("key \u{2026} is wrong".into())));
+        assert_eq!(hide_key(Err(Fail::NotFound), Some("abc123")), Err(Fail::NotFound));
+    }
+    #[test]
+    fn staleness_follows_the_real_pace() {
+        // Eight shares at Twelve Data are asked every 16 minutes, so they must not look stale after 15.
+        assert!(stale_after(Class::Stock, true, 8) > interval(Class::Stock, true, 8) as u64);
+        assert_eq!(stale_after(Class::Fx, false, 0), 3 * 3600);
+    }
+    #[test]
+    fn a_new_key_drops_replies_meant_for_the_old_one() {
+        let mut st = State::default();
+        st.asked = vec![(1, vec!["stock:MSFT".into()]), (2, vec!["fx:USD/EUR".into()])];
+        st.wait = [100, 100, 100];
+        put(&mut st, "stock:MSFT", Ok(Got { price: 1.0, ..Default::default() }), 0.0);
+        put(&mut st, "fx:USD/EUR", Ok(Got { price: 1.0, ..Default::default() }), 0.0);
+        forget_shares(&mut st);
+        assert_eq!(st.asked.len(), 1);
+        assert_eq!(st.wait, [100, 100, 0]);
+        assert_eq!(st.quotes.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), vec!["fx:USD/EUR"]);
     }
     #[test]
     fn builds_a_trend_for_shares() {

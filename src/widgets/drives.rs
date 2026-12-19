@@ -7,6 +7,15 @@ use crate::ui::{bytes, rate};
 
 pub static SPEC: Spec = Spec { id: "drives", name: "Drives", height, paint, click: no_click, tick: no_tick, data: no_data, settings: no_settings, animated: still };
 
+/// Under this share free, a drive is nearly full and shown in amber.
+const LOW: f32 = 0.15;
+/// The share of a drive that is free, 0..1; an empty reading counts as free.
+pub fn share(free: u64, total: u64) -> f32 { if total == 0 { 1.0 } else { (free as f64 / total as f64).clamp(0.0, 1.0) as f32 } }
+/// The fullest drive by share free, since that is the one that needs attention first.
+pub fn fullest(space: &[(u64, u64)]) -> Option<usize> {
+    space.iter().enumerate().filter(|(_, d)| d.1 > 0).min_by(|x, y| share(x.1 .0, x.1 .1).total_cmp(&share(y.1 .0, y.1 .1))).map(|(i, _)| i)
+}
+/// Large shows the same as medium: every drive already has its own row.
 fn height(a: &App, size: Size, _w: f32) -> f32 { match size { Size::S => 62.0, _ => 32.0 + a.d.drives.len() as f32 * 37.0 } }
 fn paint(a: &mut App, r: R, size: Size) {
     a.card(r);
@@ -14,16 +23,21 @@ fn paint(a: &mut App, r: R, size: Size) {
     let grey = mix(ink2, track | 0xFF000000, 0.35);
     if size == Size::S {
         // The fullest drive, since that is the one that needs attention first.
-        let Some(d) = a.d.drives.iter().min_by(|x, y| (x.free as f64 / x.total.max(1) as f64).total_cmp(&(y.free as f64 / y.total.max(1) as f64))) else { return };
+        let space: Vec<(u64, u64)> = a.d.drives.iter().map(|d| (d.free, d.total)).collect();
+        let Some(d) = fullest(&space).and_then(|i| a.d.drives.get(i)) else {
+            a.g.text(t("Drives"), r.x + 10.0, r.y + 8.0, r.w - 20.0, 18.0, BODY, 600, ink, Al::L);
+            return;
+        };
         let (l, f, total) = (d.letter, d.free, d.total);
-        let free = f as f32 / total.max(1) as f32;
-        let low = free < 0.15;
+        let free = share(f, total);
+        let low = free < LOW;
         let (x, w) = (r.x + 10.0, r.w - 20.0);
-        a.g.text(&format!("{l}:"), x, r.y + 8.0, 22.0, 18.0, BODY, 600, ink, Al::L);
-        a.g.text(&n(&tf("{0} free", &[&bytes(f)])), x + 22.0, r.y + 8.0, w - 22.0, 18.0, META, 400, if low { amber } else { ink2 }, Al::L);
+        let lw = a.g.width(&format!("{l}:"), BODY, 600) + 6.0;
+        a.g.text(&format!("{l}:"), x, r.y + 7.0, lw, 18.0, BODY, 600, ink, Al::L);
+        a.g.text(&n(&tf("{0} free", &[&bytes(f)])), x + lw, r.y + 7.0, w - lw, 18.0, META, 400, if low { amber } else { ink2 }, Al::L);
         a.g.fill(x, r.y + 31.0, w, 5.0, 2.5, track);
         a.g.fill(x, r.y + 31.0, w * (1.0 - free), 5.0, 2.5, if low { amber } else { grey });
-        a.g.text(&n(&tf("of {0}", &[&bytes(total)])), x, r.y + 40.0, w, 16.0, META, 400, ink2, Al::L);
+        a.g.text(&n(&tf("of {0}", &[&bytes(total)])), x, r.y + 39.0, w, 16.0, META, 400, ink2, Al::L);
         return;
     }
     let (ix, iw, y) = (r.x + 12.0, r.w - 24.0, r.y);
@@ -36,8 +50,8 @@ fn paint(a: &mut App, r: R, size: Size) {
     for i in 0..a.d.drives.len() {
         let d = &a.d.drives[i];
         let ry = y + 28.0 + i as f32 * 37.0;
-        let free = d.free as f32 / d.total.max(1) as f32;
-        let low = free < 0.15;
+        let free = share(d.free, d.total);
+        let low = free < LOW;
         let (l, f, rd, wr) = (d.letter, d.free, d.r, d.w);
         let max = d.rh.iter().chain(&d.wh).cloned().fold(1048576.0, f32::max);
         a.g.text(&format!("{l}:"), ix, ry, 20.0, 18.0, BODY, 600, ink, Al::L);
@@ -53,5 +67,19 @@ fn paint(a: &mut App, r: R, size: Size) {
             a.g.text(&n(&rate(q)), ix + iw - 74.0, ry - 1.0 + j as f32 * 15.0, 74.0, 16.0, META, if busy { 600 } else { 400 }, if busy { ink } else { dim }, Al::R);
             if busy { a.g.dot(ix + iw - 73.0, ry + 7.5 + j as f32 * 15.0, 2.0, c); }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fullest_drive_first() {
+        assert_eq!(fullest(&[]), None);
+        assert_eq!(fullest(&[(0, 0)]), None);
+        assert_eq!(fullest(&[(500, 1000), (77, 931), (900, 1000)]), Some(1));
+        assert_eq!(share(5, 0), 1.0);
+        assert_eq!(share(2000, 1000), 1.0);
+        assert!((share(77, 931) - 0.0827).abs() < 1e-3);
     }
 }

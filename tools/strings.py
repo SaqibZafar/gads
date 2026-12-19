@@ -27,7 +27,7 @@ def keys():
         for m in re.finditer(r'\bt[f]?\(\s*' + LIT, src): add(m.group(1))
         for m in re.finditer(r'\bname:\s*' + LIT, src): add(m.group(1))
         # Lists translated by name: `const NAMES: [...] = ["Fajr", ...];` marked by where they are used.
-        for name in ("NAMES", "SCHOOLS", "D", "M"):
+        for name in ("NAMES", "SCHOOLS", "D", "M", "MONTHS", "JM"):
             for m in re.finditer(r'const ' + name + r': \[&str; \d+\] = \[([^\]]*)\];', src):
                 for s in re.findall(LIT, m.group(1)): add(s)
         m = re.search(r'pub const METHODS:.*?\];', src, flags=re.S)

@@ -219,7 +219,10 @@ fn paint(a: &mut App, r: R, size: Size) {
         curve(a, r, Curve { x: cx, w: cw, ay: r.y + 27.0, top: r.y + 12.0, bottom: r.y + 40.0, amp: 9.0, r: 3.6, rays: false, marks: false, stars: 5, sky: (cx, r.y + 6.0, cw, ch + 4.0) });
         return;
     }
-    a.g.text(&tf("{0} in {1}", &[name, &span(left)]), ix, r.y + 9.0, iw - 98.0, 24.0, TITLE, 600, WHITE, Al::L);
+    // A long translation steps down in size before it is cut off.
+    let title = tf("{0} in {1}", &[name, &span(left)]);
+    let fit = [TITLE, 16.0, 14.5].into_iter().find(|&z| a.g.width(&title, z, 600) <= iw - 98.0).unwrap_or(13.5);
+    a.g.text(&title, ix, r.y + 9.0, iw - 98.0, 24.0, fit, 600, WHITE, Al::L);
     if size == Size::L {
         a.g.text(&tf("Azan {0}, {1}", &[&a.hm_full(at), &a.cfg.place]), ix, r.y + 33.0, iw, 16.0, META, 400, SOFT, Al::L);
         // The same curve at full width, with a mark at each prayer time.

@@ -183,6 +183,12 @@ impl App {
         const D: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         self.date_text = tf("{0} {1} {2}", &[t(D[l.wDayOfWeek as usize % 7]), &n(&l.wDay.to_string()), t(M[(l.wMonth as usize).clamp(1, 12) - 1])]);
+        if self.cfg.lang == "fa" {
+            // Persian uses the Solar Hijri calendar for everyday dates.
+            const JM: [&str; 12] = ["Farvardin", "Ordibehesht", "Khordad", "Tir", "Mordad", "Shahrivar", "Mehr", "Aban", "Azar", "Dey", "Bahman", "Esfand"];
+            let (jy, jm, jd) = widgets::calendar::jalali(l.wYear as i32, l.wMonth as i32, l.wDay as i32);
+            self.date_text = tf("{0} {1} {2} {3}", &[t(D[l.wDayOfWeek as usize % 7]), &n(&jd.to_string()), t(JM[(jm as usize).clamp(1, 12) - 1]), &n(&jy.to_string())]);
+        }
         let c = (0, self.cfg.lat, self.cfg.lon);
         let (y, m, dd) = self.date;
         let hanafi = self.cfg.school == 0;
@@ -430,9 +436,9 @@ impl App {
     /// For a widget's own background work: hand `poster()` to a thread, and what it sends arrives in the widget's `data`.
     pub fn poster(&self) -> Poster { Poster(if self.demo { 0 } else { self.hwnd.0 as isize }) }
     /// A searchable list near the pointer; returns the chosen row.
-    pub fn pick(&mut self, title: &str, items: &[picker::Choice]) -> Option<usize> { let r = picker::pick(self.hwnd, title, items); self.mouse = (-1.0, -1.0); self.hover = None; r }
+    pub fn pick(&mut self, title: &str, items: &[picker::Choice]) -> Option<usize> { picker::set_style(&self.th, &self.cfg.font(), i18n::rtl()); let r = picker::pick(self.hwnd, title, items); self.mouse = (-1.0, -1.0); self.hover = None; r }
     /// A box to type text in; None when cancelled.
-    pub fn prompt(&mut self, title: &str, text: &str, multiline: bool) -> Option<String> { let r = picker::prompt(self.hwnd, title, text, multiline); self.mouse = (-1.0, -1.0); self.hover = None; r }
+    pub fn prompt(&mut self, title: &str, text: &str, multiline: bool) -> Option<String> { picker::set_style(&self.th, &self.cfg.font(), i18n::rtl()); let r = picker::prompt(self.hwnd, title, text, multiline); self.mouse = (-1.0, -1.0); self.hover = None; r }
     /// Redraws the dock now. Widgets call it after something they show has changed.
     pub fn redraw(&mut self) { self.draw() }
     fn tick(&mut self) {
@@ -441,10 +447,11 @@ impl App {
         if self.note.as_ref().is_some_and(|n| n.1.elapsed().as_secs() >= 5) { self.note = None; }
         // A detected location is refreshed every few hours, in case the PC has travelled.
         if self.cfg.locate && !self.loc_busy && self.loc_at.is_none_or(|t| t.elapsed().as_secs() > 3 * 3600) { self.locate(); }
-        if self.covered { return; } // a full-screen app is on top: no sampling, no drawing
+        // Widgets keep time even under a full-screen app, so a timer still rings; only sampling and drawing stop.
+        for kind in self.cfg.layout.iter().map(|e| e.0).collect::<Vec<_>>() { (KINDS[kind].tick)(self); }
+        if self.covered { return; }
         let hold = self.over_list() || self.confirm.is_some();
         self.d.tick(hold, self.cfg.has(widgets::APPS));
-        for kind in self.cfg.layout.iter().map(|e| e.0).collect::<Vec<_>>() { (KINDS[kind].tick)(self); }
         self.draw();
     }
     fn over_list(&self) -> bool {
@@ -537,7 +544,7 @@ impl App {
             Act::City | Act::Method | Act::School => { self.choose(&a); self.clock(); }
             Act::Country => { self.choose_country(); self.clock(); }
             Act::Locate(on) => { self.cfg.locate = on; self.cfg.asked = true; self.loc_err = None; if on { self.locate() } }
-            Act::Font => fonts::choose(self),
+            Act::Font => { fonts::choose(self); self.tg = None; } // notifications pick up a newly downloaded font
             Act::ClockCol(i) => self.cfg.clock_col = i,
             Act::DateCol(i) => self.cfg.date_col = i,
             Act::Accent(i) => self.cfg.accent = i,
@@ -668,27 +675,22 @@ impl App {
     fn choose_country(&mut self) {
         let cur = places::country_index(&self.cfg.cc);
         let home = places::country_index(&sys::country());
-        let mut items = vec![];
-        for k in [cur, home.filter(|h| Some(*h) != cur)].into_iter().flatten() { items.push(Item::Pick(places::country(k).1.into(), k + 1, Some(k) == cur)); }
-        if !items.is_empty() { items.push(Item::Line); }
-        items.extend(by_letter(places::countries().enumerate().map(|(i, c)| (c.1.to_string(), i + 1, Some(i) == cur)).collect()));
-        let r = self.tree(&items);
-        if r == 0 { return; }
-        let code = places::country(r - 1).0;
+        // The current country and the one Windows is set to come first; then every country by name.
+        let mut ids: Vec<usize> = [cur, home.filter(|h| Some(*h) != cur)].into_iter().flatten().collect();
+        let mut rest: Vec<usize> = (0..places::countries().count()).filter(|i| !ids.contains(i)).collect();
+        rest.sort_by_key(|&i| places::country(i).1.to_lowercase());
+        ids.extend(rest);
+        let items: Vec<_> = ids.iter().map(|&i| picker::Choice { label: places::country(i).1.into(), hint: String::new(), on: Some(i) == cur }).collect();
+        let Some(&k) = self.pick(t("Country"), &items).and_then(|r| ids.get(r)) else { return };
+        let code = places::country(k).0;
         if !code.eq_ignore_ascii_case(&self.cfg.cc) { if let Some(t) = places::in_country(code).first() { self.cfg.set_city(t); } }
     }
     fn choose_city(&mut self) {
         let list = places::in_country(&self.cfg.cc);
         if list.is_empty() { return self.choose_country(); }
-        let on = |c: &places::City| c.name == self.cfg.place;
-        let mut items: Vec<Item> = vec![];
-        if list.len() > 30 {
-            items.extend(list.iter().take(15).enumerate().map(|(i, c)| Item::Pick(c.name.into(), i + 1, on(c))));
-            items.push(Item::Line);
-        }
-        items.extend(by_letter(list.iter().enumerate().map(|(i, c)| (c.name.to_string(), i + 1, on(c))).collect()));
-        let r = self.tree(&items);
-        if let Some(t) = r.checked_sub(1).and_then(|i| list.get(i)) { self.cfg.set_city(t); }
+        // Largest cities first, as the list is stored; typing in the box finds any of them.
+        let items: Vec<_> = list.iter().map(|c| picker::Choice { label: c.name.into(), hint: String::new(), on: c.name == self.cfg.place }).collect();
+        if let Some(c) = self.pick(t("City"), &items).and_then(|i| list.get(i)) { self.cfg.set_city(c); }
     }
     /// Asks Windows where the PC is, on a worker thread. The position stays on this PC.
     fn locate(&mut self) {

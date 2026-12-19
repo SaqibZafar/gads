@@ -25,7 +25,7 @@ pub enum Al { L, C, R }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Face { Text, Icon }
 
-static GEIST: &[u8] = include_bytes!("../assets/Geist.ttf");
+pub static GEIST: &[u8] = include_bytes!("../assets/Geist.ttf");
 
 /// True when the text has Hebrew or Arabic-script letters (Arabic, Persian, Urdu), which read right to left.
 pub fn has_rtl(s: &str) -> bool { s.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}') && !matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')) }

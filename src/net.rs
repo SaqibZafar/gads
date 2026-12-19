@@ -3,7 +3,7 @@ use windows::core::*;
 use windows::Win32::Networking::WinHttp::*;
 
 /// The largest reply accepted, so a broken or hostile server can't fill memory.
-const MAX: usize = 8 << 20;
+pub const MAX: usize = 8 << 20;
 /// How the program names itself to servers.
 pub const AGENT: &str = concat!("SidebarDock/", env!("CARGO_PKG_VERSION"));
 

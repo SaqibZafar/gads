@@ -1,0 +1,78 @@
+//! Languages. Every string the dock shows goes through `t`, keyed by its English text, so the English is the
+//! source and a missing translation falls back to it. Each language is one table in `src/lang`.
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+/// Code, the language's own name, reads right to left, native digits (0 none, 1 Arabic-Indic, 2 Persian).
+pub const LANGS: [(&str, &str, bool, u8); 16] = [
+    ("en", "English", false, 0), ("ar", "العربية", true, 1), ("ur", "اردو", true, 0), ("fa", "فارسی", true, 2),
+    ("tr", "Türkçe", false, 0), ("id", "Bahasa Indonesia", false, 0), ("ms", "Bahasa Melayu", false, 0), ("bn", "বাংলা", false, 0),
+    ("hi", "हिन्दी", false, 0), ("fr", "Français", false, 0), ("es", "Español", false, 0), ("de", "Deutsch", false, 0),
+    ("pt", "Português", false, 0), ("ru", "Русский", false, 0), ("zh", "简体中文", false, 0), ("ja", "日本語", false, 0),
+];
+fn table(code: &str) -> &'static [(&'static str, &'static str)] {
+    use crate::lang::*;
+    match code { "ar" => ar::T, "ur" => ur::T, "fa" => fa::T, "tr" => tr::T, "id" => id::T, "ms" => ms::T, "bn" => bn::T, "hi" => hi::T, "fr" => fr::T, "es" => es::T, "de" => de::T, "pt" => pt::T, "ru" => ru::T, "zh" => zh::T, "ja" => ja::T, _ => &[] }
+}
+struct Cur { code: &'static str, map: HashMap<&'static str, &'static str>, rtl: bool, digits: u8 }
+static CUR: RwLock<Option<Cur>> = RwLock::new(None);
+
+/// Switches language. `western` keeps the digits 0-9 even where the language has its own.
+pub fn set(code: &str, western: bool) {
+    let l = LANGS.iter().find(|l| l.0 == code).unwrap_or(&LANGS[0]);
+    let mut c = CUR.write().unwrap();
+    if c.as_ref().is_some_and(|c| c.code == l.0 && c.digits == if western { 0 } else { l.3 }) { return; }
+    *c = Some(Cur { code: l.0, map: table(l.0).iter().copied().collect(), rtl: l.2, digits: if western { 0 } else { l.3 } });
+}
+/// The text in the current language. Pass the English text; it comes back unchanged when there is no translation.
+pub fn t(s: &str) -> &str {
+    match CUR.read().unwrap().as_ref().and_then(|c| c.map.get(s).copied()) { Some(x) if !x.is_empty() => x, _ => s }
+}
+/// `t` for text with values in it: `tf("{0} in {1}", &["Asr", "2 h"])`. A translation may put {0} and {1} in any order.
+pub fn tf(s: &str, args: &[&str]) -> String {
+    let mut out = t(s).to_string();
+    for (i, a) in args.iter().enumerate() { out = out.replace(&format!("{{{i}}}"), a); }
+    out
+}
+/// Numbers in the current language's digits: "5:05" becomes "٥:٠٥" in Arabic. Use it for every number shown.
+pub fn n(s: &str) -> String {
+    let d = CUR.read().unwrap().as_ref().map_or(0, |c| c.digits);
+    if d == 0 { return s.to_string(); }
+    let zero = if d == 1 { 0x0660 } else { 0x06F0 };
+    s.chars().map(|c| if c.is_ascii_digit() { char::from_u32(zero + c as u32 - '0' as u32).unwrap_or(c) } else { c }).collect()
+}
+pub fn rtl() -> bool { CUR.read().unwrap().as_ref().is_some_and(|c| c.rtl) }
+pub fn code() -> &'static str { CUR.read().unwrap().as_ref().map_or("en", |c| c.code) }
+/// The language Windows is set to, when it is one of ours; otherwise English.
+pub fn system_lang() -> String {
+    let mut b = [0u16; 85];
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut b) };
+    let name = String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize]).to_lowercase();
+    let two = name.split(['-', '_']).next().unwrap_or("en").to_string();
+    if LANGS.iter().any(|l| l.0 == two) { two } else { "en".into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A translation must carry the same {0}, {1} placeholders as its English text.
+    #[test]
+    fn placeholders_match() {
+        for l in &LANGS[1..] {
+            for (k, v) in table(l.0) {
+                if v.is_empty() { continue; }
+                for i in 0..6 { let p = format!("{{{i}}}"); assert_eq!(k.contains(&p), v.contains(&p), "{}: {k:?} -> {v:?}", l.0); }
+            }
+        }
+    }
+    #[test]
+    fn digits_and_fallback() {
+        set("ar", false);
+        assert_eq!(n("5:05"), "٥:٠٥");
+        assert_eq!(t("A text nobody translated"), "A text nobody translated");
+        set("ar", true);
+        assert_eq!(n("5:05"), "5:05");
+        set("en", false);
+        assert_eq!(tf("{0} in {1}", &["Asr", "2 h"]), "Asr in 2 h");
+    }
+}

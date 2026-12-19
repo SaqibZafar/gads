@@ -1,16 +1,25 @@
 #![windows_subsystem = "windows"]
+#![allow(dead_code)] // while 0.8 is being built: helpers the new widgets will use
 mod data;
 mod gfx;
+mod i18n;
+mod json;
+mod lang;
+mod net;
+mod picker;
 mod places;
 mod prayer;
 mod sys;
 mod ui;
+mod widgets;
 use data::Data;
 use gfx::Gfx;
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 use sys::{Cfg, Look, Mode};
-use ui::{Act, HEAD, WIDTH};
+use i18n::{n, t, tf};
+use ui::{bar_w, Act, Drag, Theme, SET_W};
+use widgets::{Size, KINDS, R};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
@@ -32,19 +41,34 @@ const WM_TRAY: u32 = WM_APP + 2;
 const WM_IP: u32 = WM_APP + 3;
 const WM_TEST: u32 = WM_APP + 4;
 const WM_LOC: u32 = WM_APP + 5;
+const WM_DATA: u32 = WM_APP + 6;
 const KEEP: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0);
 
 pub struct App {
     hwnd: HWND, pub cfg: Cfg, pub d: Data, pub g: Gfx,
     pub zones: Vec<(f32, f32, f32, f32, Act)>, pub hover: Option<Act>, pub mouse: (f32, f32),
-    pub settings: bool, pub scroll: f32, pub page_scroll: f32, pub page_max: f32, pub list: (f32, f32),
+    pub settings: bool, pub scroll: f32, pub page_scroll: f32, pub page_max: f32, pub list: (f32, f32, f32, f32),
     pub confirm: Option<String>, pub note: Option<(String, Instant)>, pub names: HashMap<String, (String, Option<ID2D1Bitmap>)>,
     pub public_ip: Option<String>, pub ip_busy: bool, pub auto: bool, pub snap: bool,
     pub now: f64, pub date: (i32, i32, i32), pub date_text: String, pub prayers: [f64; 6], pub fajr_next: f64, fake: Option<f64>, last_min: i64,
     bar: bool, covered: bool, snap_to: Option<(i32, bool)>, gen: u32, taskbar_msg: u32, warned: Vec<char>, tracking: bool,
-    pub cards: Vec<(f32, f32)>, pub ink2: u32, pub dim: u32, shape: Option<Vec<(i32, i32)>>,
+    pub cards: Vec<R>, shape: Option<Vec<(i32, i32, i32, i32)>>,
     toast_hwnd: HWND, queue: VecDeque<Note>, toast: Option<Toast>, tg: Option<Gfx>,
-    pub loc_busy: bool, loc_at: Option<Instant>, pub loc_err: Option<String>, loc_first: bool, pub blue: u32,
+    pub loc_busy: bool, loc_at: Option<Instant>, pub loc_err: Option<String>, loc_first: bool,
+    /// The colours of the current theme; set at the start of every paint.
+    pub th: Theme,
+    /// What each widget remembers.
+    pub ws: widgets::States,
+    /// Arrange mode, the widget being dragged in it, and where each widget was last drawn.
+    pub arrange: bool, pub drag: Option<Drag>, pub placed: Vec<(usize, R, Size)>,
+    /// The visible band below the header: its top and bottom, in dock units.
+    pub view: (f32, f32),
+    /// Windows' own theme: light apps, and a contrast theme.
+    pub win: (bool, bool),
+    /// Seconds since the dock started, for animation.
+    pub anim: f32, t0: Instant, anim_on: bool, sizing: bool,
+    /// True for screenshots: widgets show sample data and nothing goes online.
+    pub demo: bool,
 }
 /// A drop-down entry: a choice with its id, a dividing line, or a submenu.
 pub enum Item { Pick(String, usize, bool), Line, Sub(String, Vec<Item>) }
@@ -117,13 +141,15 @@ fn scale_at(r: &RECT) -> f32 {
 impl App {
     fn new() -> Result<Self> {
         let cfg = Cfg::load();
-        let mut d = Data::new(cfg.show[3]);
+        let mut d = Data::new(cfg.has(widgets::GPU));
         d.by_mem = cfg.by_mem;
         let mut a = App {
-            hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0),
-            confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(),
-            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], ink2: !0, dim: !0, shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, loc_busy: false, loc_at: None, loc_err: None, loc_first: false, blue: sys::ACCENTS[0].1, cfg,
+            hwnd: HWND::default(), d, g: Gfx::new()?, zones: vec![], hover: None, mouse: (-1.0, -1.0), settings: false, scroll: 0.0, page_scroll: 0.0, page_max: 0.0, list: (0.0, 0.0, 0.0, 0.0),
+            confirm: None, note: None, names: HashMap::new(), public_ip: None, ip_busy: false, auto: sys::autostart(), snap: false, now: 0.0, date: (0, 0, 0), date_text: String::new(), th: Theme::default(), ws: Default::default(), arrange: false, drag: None, placed: vec![], view: (0.0, 0.0), win: (sys::windows_light(), sys::windows_contrast()), anim: 0.0, t0: Instant::now(), anim_on: false, sizing: false, demo: false,
+            prayers: [0.0; 6], fajr_next: 0.0, fake: None, last_min: -1, bar: false, covered: false, snap_to: None, gen: 0, taskbar_msg: 0, warned: vec![], tracking: false, cards: vec![], shape: None, toast_hwnd: HWND::default(), queue: VecDeque::new(), toast: None, tg: None, loc_busy: false, loc_at: None, loc_err: None, loc_first: false, cfg,
         };
+        i18n::set(&a.cfg.lang, a.cfg.numerals == 1);
+        let _ = a.g.load_fonts(&sys::font_files());
         a.clock();
         Ok(a)
     }
@@ -133,7 +159,7 @@ impl App {
     pub fn monitor_name(&self) -> String {
         let n = monitors().len();
         let i = self.monitor_index(n);
-        if n <= 1 { "Only screen".into() } else if i == 0 { "Left screen".into() } else if i == n - 1 { "Right screen".into() } else { format!("Screen {} of {n}", i + 1) }
+        if n <= 1 { t("Only screen").into() } else if i == 0 { t("Left screen").into() } else if i == n - 1 { t("Right screen").into() } else { tf("Screen {0} of {1}", &[&i18n::n(&(i + 1).to_string()), &i18n::n(&n.to_string())]) }
     }
     fn clock(&mut self) {
         let (l, u) = unsafe { (GetLocalTime(), GetSystemTime()) };
@@ -143,7 +169,7 @@ impl App {
         self.date = (l.wYear as i32, l.wMonth as i32, l.wDay as i32);
         const D: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        self.date_text = format!("{} {} {}", D[l.wDayOfWeek as usize % 7], l.wDay, M[(l.wMonth as usize).clamp(1, 12) - 1]);
+        self.date_text = tf("{0} {1} {2}", &[t(D[l.wDayOfWeek as usize % 7]), &n(&l.wDay.to_string()), t(M[(l.wMonth as usize).clamp(1, 12) - 1])]);
         let c = (0, self.cfg.lat, self.cfg.lon);
         let (y, m, dd) = self.date;
         let hanafi = self.cfg.school == 0;
@@ -158,7 +184,7 @@ impl App {
         let first = self.last_min < 0;
         self.last_min = m;
         if first { return; }
-        if self.cfg.azan && self.cfg.show[0] {
+        if self.cfg.azan && self.cfg.has(widgets::PRAYER) {
             for i in 0..6 {
                 if !self.cfg.alert[i] { continue; }
                 let p = self.prayers[i] as i64;
@@ -171,20 +197,20 @@ impl App {
                 if d.total > 0 && (d.free as f64) < d.total as f64 * 0.10 && !self.warned.contains(&d.letter) {
                     let (l, f) = (d.letter, ui::bytes(d.free));
                     self.warned.push(l);
-                    self.notify(Note { title: format!("Drive {l}: is nearly full"), body: format!("{f} left. Free some space to keep Windows running well."), icon: '\u{EDA2}', accent: 0xFFF0B429 });
+                    self.notify(Note { title: tf("Drive {0}: is nearly full", &[&l.to_string()]), body: tf("{0} left. Free some space to keep Windows running well.", &[&n(&f)]), icon: '\u{EDA2}', accent: 0xFFF0B429 });
                 }
             }
         }
     }
     pub fn prayer_note(&mut self, i: usize, before: bool) {
-        let (n, p) = (prayer::NAMES[i], self.prayers[i]);
+        let (name, p) = (t(prayer::NAMES[i]), self.prayers[i]);
         let at = self.hm_full(p);
         let city = self.cfg.place.clone();
         let (title, body) = match (i, before) {
-            (1, true) => ("Sunrise in 5 minutes".to_string(), format!("Fajr time ends at {at}, {city}.")),
-            (1, false) => ("The sun is rising".to_string(), format!("Fajr time has ended, {city}.")),
-            (_, true) => (format!("{n} in 5 minutes"), format!("Azan at {at}, {city}.")),
-            (_, false) => (format!("It is time for {n}"), format!("Azan {at}, {city}.")),
+            (1, true) => (t("Sunrise in 5 minutes").to_string(), tf("Fajr time ends at {0}, {1}.", &[&at, &city])),
+            (1, false) => (t("The sun is rising").to_string(), tf("Fajr time has ended, {0}.", &[&city])),
+            (_, true) => (tf("{0} in 5 minutes", &[name]), tf("Azan at {0}, {1}.", &[&at, &city])),
+            (_, false) => (tf("It is time for {0}", &[name]), tf("Azan {0}, {1}.", &[&at, &city])),
         };
         self.notify(Note { title, body, icon: if i == 1 { '\u{E706}' } else { '\u{EA8F}' }, accent: sys::ACCENTS[self.cfg.accent].1 });
     }
@@ -202,16 +228,17 @@ impl App {
                 let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
                 let _ = GetMonitorInfoW(MonitorFromRect(&m, MONITOR_DEFAULTTONEAREST), &mut i);
                 let (k, s) = (i.rcWork, scale_at(&m));
-                let (w, h) = ((WIDTH * s).round() as i32, (TOAST_H * s).round() as i32);
+                let s = s * self.zoom();
+                let (w, h) = ((SET_W * s).round() as i32, (TOAST_H * s).round() as i32);
                 (RECT { left: k.right - w, top: k.bottom - h, right: k.right, bottom: k.bottom }, s)
             } else {
                 let mut r = RECT::default();
                 let _ = GetWindowRect(self.hwnd, &mut r);
-                let s = (r.right - r.left) as f32 / WIDTH;
+                let s = (r.right - r.left) as f32 / self.lw();
                 (RECT { top: r.bottom - (TOAST_H * s).round() as i32, ..r }, s)
             }
         };
-        if self.tg.is_none() { self.tg = Gfx::new().ok(); }
+        if self.tg.is_none() { self.tg = Gfx::new().ok(); if let Some(g) = self.tg.as_mut() { let _ = g.load_fonts(&sys::font_files()); } }
         self.toast = Some(Toast { note, phase: 0, t: Instant::now(), hover: false, rect, s });
         if self.cfg.sound { unsafe { let _ = PlaySoundW(PCWSTR(chime().as_ptr() as _), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT); } }
         unsafe {
@@ -241,7 +268,7 @@ impl App {
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         let Some(mut g) = self.tg.take() else { return };
         std::mem::swap(&mut self.g, &mut g);
-        if self.g.begin(w, h, s).is_ok() { self.paint_toast(&note, h as f32 / s, shown, left); self.g.end(); }
+        if self.g.begin(w, h, s).is_ok() { self.paint_toast(&note, w as f32 / s, h as f32 / s, shown, left); self.g.end(); }
         std::mem::swap(&mut self.g, &mut g);
         unsafe {
             let b = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
@@ -275,8 +302,8 @@ impl App {
         let ms = monitors();
         if ms.is_empty() { return; }
         let m = ms[self.monitor_index(ms.len())];
-        let s = scale_at(&m);
-        let w = (WIDTH * s).round() as i32;
+        let s = scale_at(&m) * self.zoom();
+        let w = (self.lw() * s).round() as i32;
         unsafe {
             match self.cfg.mode {
                 Mode::Pinned => {
@@ -332,13 +359,14 @@ impl App {
     }
     /// On the desktop only the cards are glass, so the window is cut to their shape.
     fn cut(&mut self, s: f32) {
-        let want = (self.cfg.mode == Mode::Desktop && self.cfg.look == Look::Frosted).then(|| self.cards.iter().map(|c| ((c.0 * s).round() as i32, (c.1 * s).round() as i32)).collect::<Vec<_>>());
+        let px = |v: f32| (v * s).round() as i32;
+        let want = (self.cfg.mode == Mode::Desktop && self.cfg.look == Look::Frosted && !self.th.hc).then(|| self.cards.iter().map(|c| { let x = self.g.mx(c.x, c.w); (px(x), px(c.y), px(x + c.w), px(c.y + c.h)) }).collect::<Vec<_>>());
         if want == self.shape { return; }
         unsafe {
             if let Some(v) = &want {
                 let all = CreateRectRgn(0, 0, 0, 0);
-                let (l, r, d) = ((8.0 * s).round() as i32, ((WIDTH - 8.0) * s).round() as i32, (20.0 * s) as i32);
-                for (y, h) in v { let c = CreateRoundRectRgn(l, *y, r + 1, y + h + 1, d, d); CombineRgn(Some(all), Some(all), Some(c), RGN_OR); let _ = DeleteObject(c.into()); }
+                let d = (2.0 * self.th.radius * s) as i32;
+                for (l, t, r, b) in v { let c = CreateRoundRectRgn(*l, *t, r + 1, b + 1, d, d); CombineRgn(Some(all), Some(all), Some(c), RGN_OR); let _ = DeleteObject(c.into()); }
                 SetWindowRgn(self.hwnd, Some(all), false);
             } else { SetWindowRgn(self.hwnd, None, false); }
         }
@@ -356,12 +384,43 @@ impl App {
             let _ = GetWindowRect(self.hwnd, &mut r);
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             if w <= 0 || h <= 0 { return; }
-            self.render(w, h, w as f32 / WIDTH);
-            self.cut(w as f32 / WIDTH);
+            self.anim = self.t0.elapsed().as_secs_f32();
+            let s = w as f32 / self.lw();
+            self.render(w, h, s);
+            self.cut(s);
             let b = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
             let _ = UpdateLayeredWindow(self.hwnd, None, None, Some(&SIZE { cx: w, cy: h }), Some(self.g.dc), Some(&POINT::default()), COLORREF(0), Some(&b), ULW_ALPHA);
+            // Moving pictures redraw the dock about fifteen times a second, and only while one is on screen.
+            let want = self.cfg.anim && !self.covered && !self.settings && !self.arrange && !power_saving() && self.cfg.layout.iter().any(|e| (KINDS[e.0].animated)(self));
+            if want != self.anim_on { self.anim_on = want; if want { SetTimer(Some(self.hwnd), 3, 66, None); } else { let _ = KillTimer(Some(self.hwnd), 3); } }
         }
     }
+    /// 1.0, 1.15 or 1.3: the "Size" setting, which scales everything.
+    fn zoom(&self) -> f32 { [1.0, 1.15, 1.3][self.cfg.zoom.min(2)] }
+    pub fn hwnd(&self) -> HWND { self.hwnd }
+    /// A widget's own setting, kept as text in the settings file. Use keys that start with the widget's id.
+    pub fn kv(&self, key: &str) -> Option<&str> { self.cfg.kv.get(key).map(String::as_str) }
+    pub fn set_kv(&mut self, key: &str, val: &str) { self.cfg.kv.insert(key.to_string(), val.to_string()); self.cfg.save(); }
+    pub fn del_kv(&mut self, key: &str) { self.cfg.kv.remove(key); self.cfg.save(); }
+    /// Fetches a web address in the background. The widget's `data` function gets `tag` and the reply, on the main thread.
+    pub fn fetch(&self, kind: usize, tag: u32, url: &str) { self.fetch_with(kind, tag, url, &[], net::AGENT) }
+    /// The same with extra request headers and the name the program gives the server.
+    pub fn fetch_with(&self, kind: usize, tag: u32, url: &str, headers: &[(&str, &str)], agent: &str) {
+        if self.demo || self.hwnd.is_invalid() { return; }
+        let (h, url, agent) = (self.hwnd.0 as isize, url.to_string(), agent.to_string());
+        let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        std::thread::spawn(move || {
+            let hs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let r = Box::new((kind, tag, net::get_as(&url, &hs, &agent)));
+            unsafe { if PostMessageW(Some(HWND(h as _)), WM_DATA, WPARAM(0), LPARAM(Box::into_raw(r) as isize)).is_err() { } }
+        });
+    }
+    /// A searchable list near the pointer; returns the chosen row.
+    pub fn pick(&mut self, title: &str, items: &[picker::Choice]) -> Option<usize> { let r = picker::pick(self.hwnd, title, items); self.mouse = (-1.0, -1.0); self.hover = None; r }
+    /// A box to type text in; None when cancelled.
+    pub fn prompt(&mut self, title: &str, text: &str, multiline: bool) -> Option<String> { let r = picker::prompt(self.hwnd, title, text, multiline); self.mouse = (-1.0, -1.0); self.hover = None; r }
+    /// Redraws the dock now. Widgets call it after something they show has changed.
+    pub fn redraw(&mut self) { self.draw() }
     fn tick(&mut self) {
         self.clock();
         self.alerts();
@@ -370,10 +429,15 @@ impl App {
         if self.cfg.locate && !self.loc_busy && self.loc_at.is_none_or(|t| t.elapsed().as_secs() > 3 * 3600) { self.locate(); }
         if self.covered { return; } // a full-screen app is on top: no sampling, no drawing
         let hold = self.over_list() || self.confirm.is_some();
-        self.d.tick(hold, self.cfg.show[4]);
+        self.d.tick(hold, self.cfg.has(widgets::APPS));
+        for kind in self.cfg.layout.iter().map(|e| e.0).collect::<Vec<_>>() { (KINDS[kind].tick)(self); }
         self.draw();
     }
-    fn over_list(&self) -> bool { !self.settings && self.cfg.show[4] && self.mouse.0 >= 0.0 && self.mouse.1 >= self.list.0 && self.mouse.1 < self.list.0 + self.list.1 }
+    fn over_list(&self) -> bool {
+        let (x, y) = self.mouse;
+        let l = self.list;
+        !self.settings && !self.arrange && self.cfg.layout.iter().any(|e| e.0 == widgets::APPS && (e.1 != Size::S && self.cols() > 1)) && x >= self.g.mx(l.0, l.2) && x < self.g.mx(l.0, l.2) + l.2 && y >= l.1 && y < l.1 + l.3
+    }
     fn hit(&self, x: f32, y: f32) -> Option<Act> { self.zones.iter().rev().find(|z| x >= z.0 && x < z.0 + z.2 && y >= z.1 && y < z.1 + z.3).map(|z| z.4.clone()) }
     fn set_mode(&mut self, m: Mode) {
         if m == Mode::Window && self.cfg.mode != m {
@@ -392,13 +456,13 @@ impl App {
         let mut place = false;
         match a {
             Act::Menu => return self.menu(),
-            Act::Settings => { self.settings = !self.settings; self.page_scroll = 0.0; self.auto = sys::autostart(); }
+            Act::Settings => { self.settings = !self.settings; self.arrange = false; self.page_scroll = 0.0; self.auto = sys::autostart(); place = self.cols() == 1; }
             Act::Sort(m) => { self.d.by_mem = m; self.cfg.by_mem = m; self.d.sort(); self.scroll = 0.0; }
             Act::Ask(n) => self.confirm = Some(n),
             Act::Cancel => self.confirm = None,
             Act::Kill(n) => {
                 self.confirm = None;
-                if let Err(e) = self.d.end(&n) { self.note = Some((format!("{} not ended. {e}.", n.trim_end_matches(".exe")), Instant::now())); }
+                if let Err(e) = self.d.end(&n) { self.note = Some((tf("{0} not ended. {1}.", &[n.trim_end_matches(".exe"), t(&e)]), Instant::now())); }
                 unsafe { Sleep(120); }
                 self.d.read_procs(true);
             }
@@ -415,24 +479,54 @@ impl App {
             Act::Tint(t) => self.cfg.tint = t,
             Act::Edge(r) => { self.cfg.right = r; place = true; }
             Act::Monitor => { let n = monitors().len(); self.cfg.monitor = ((self.monitor_index(n) + 1) % n.max(1)) as i32; self.cfg.x = i32::MIN; place = true; }
-            Act::Section(i) => {
-                self.cfg.show[i] = !self.cfg.show[i];
-                // Prayer times need a place. The first time they're turned on, ask Windows for the location once;
-                // if that's refused, New York City is used until the user picks a city.
-                if i == 0 && self.cfg.show[0] && !self.cfg.asked {
-                    self.cfg.asked = true;
-                    self.cfg.locate = true;
-                    self.loc_first = true;
-                    self.locate();
+            Act::Widget(k) => {
+                // A hidden widget remembers its size for when it comes back.
+                let key = format!("size.{}", KINDS[k].id);
+                if let Some(i) = self.cfg.layout.iter().position(|e| e.0 == k) {
+                    let (_, size) = self.cfg.layout.remove(i);
+                    self.cfg.kv.insert(key, match size { Size::S => "s", Size::M => "m", Size::L => "l" }.into());
+                } else {
+                    let size = match self.cfg.kv.get(&key).map(String::as_str) { Some("s") => Size::S, Some("l") => Size::L, Some(_) => Size::M, None => if [widgets::MEM, widgets::GPU, widgets::BATTERY].contains(&k) { Size::S } else { Size::M } };
+                    // Prayer times go to the top; everything else is added at the end.
+                    if k == widgets::PRAYER { self.cfg.layout.insert(0, (k, size)) } else { self.cfg.layout.push((k, size)) }
+                    // Prayer times need a place. The first time they're turned on, ask Windows for the location once;
+                    // if that's refused, New York City is used until the user picks a city.
+                    if k == widgets::PRAYER && !self.cfg.asked {
+                        self.cfg.asked = true;
+                        self.cfg.locate = true;
+                        self.loc_first = true;
+                        self.locate();
+                    }
+                    if k == widgets::GPU && self.d.gpu.is_none() { self.d.gpu = data::init_gpu(); }
                 }
-                if i == 3 && self.cfg.show[3] && self.d.gpu.is_none() { self.d.gpu = data::init_gpu(); }
+            }
+            Act::Arrange => { self.arrange = !self.arrange; self.drag = None; if self.settings { self.settings = false; self.page_scroll = 0.0; place = self.cols() == 1; } }
+            Act::Drag(_) | Act::Resize(_) => {} // handled where the mouse button goes down
+            Act::Order(i) => {
+                let items: Vec<_> = (0..self.cfg.layout.len()).map(|k| (tf("Position {0}", &[&n(&(k + 1).to_string())]), k == i)).collect();
+                if let Some(to) = self.popup(&items).checked_sub(1) { if i < self.cfg.layout.len() { let e = self.cfg.layout.remove(i); self.cfg.layout.insert(to.min(self.cfg.layout.len()), e); } }
+            }
+            Act::W(kind, code) => { (KINDS[kind].click)(self, code); self.cfg.save(); return self.draw(); }
+            Act::Cols => {
+                let items: Vec<_> = (1..=4).map(|k| (if k == 1 { tf("{0} column", &[&n("1")]) } else { tf("{0} columns", &[&n(&k.to_string())]) }, k == self.cols())).collect();
+                if let Some(k) = self.popup(&items).checked_sub(1) { self.cfg.cols = k + 1; place = true; }
+            }
+            Act::Theme(i) => self.cfg.theme = i,
+            Act::Style(i) => self.cfg.style = i,
+            Act::Zoom(i) => { self.cfg.zoom = i; place = true; }
+            Act::Anim => self.cfg.anim = !self.cfg.anim,
+            Act::Numerals => self.cfg.numerals = 1 - self.cfg.numerals.min(1),
+            Act::Lang => {
+                let items: Vec<_> = i18n::LANGS.iter().map(|l| (l.1.to_string(), l.0 == self.cfg.lang)).collect();
+                if let Some(i) = self.popup(&items).checked_sub(1) { self.cfg.lang = i18n::LANGS[i].0.into(); i18n::set(&self.cfg.lang, self.cfg.numerals == 1); self.clock(); }
             }
             Act::City | Act::Method | Act::School => { self.choose(&a); self.clock(); }
             Act::Country => { self.choose_country(); self.clock(); }
             Act::Locate(on) => { self.cfg.locate = on; self.cfg.asked = true; self.loc_err = None; if on { self.locate() } }
             Act::Font => {
-                let items: Vec<_> = sys::FONT_NAMES.iter().enumerate().map(|(i, n)| (n.to_string(), i == self.cfg.font)).collect();
-                if let Some(i) = self.popup(&items).checked_sub(1) { self.cfg.font = i; }
+                let cur = self.cfg.font();
+                let items: Vec<_> = sys::FONT_NAMES.iter().enumerate().map(|(i, name)| (name.to_string(), sys::FONTS[i] == cur)).collect();
+                if let Some(i) = self.popup(&items).checked_sub(1) { self.cfg.kv.insert(format!("font.{}", self.cfg.lang), sys::FONTS[i].into()); }
             }
             Act::ClockCol(i) => self.cfg.clock_col = i,
             Act::DateCol(i) => self.cfg.date_col = i,
@@ -440,12 +534,15 @@ impl App {
             Act::H24 => self.cfg.h24 = !self.cfg.h24,
             Act::Secs => self.cfg.secs = !self.cfg.secs,
             Act::ResetSettings => unsafe {
-                if MessageBoxW(Some(self.hwnd), w!("Reset every Sidebar Dock setting, including your location, to how it was on first install?"), w!("Reset settings"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                if MessageBoxW(Some(self.hwnd), &HSTRING::from(t("Reset every Sidebar Dock setting, including your location, to how it was on first install?")), &HSTRING::from(t("Reset settings")), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
                     sys::reset_settings();
                     let pos = (self.cfg.mode, self.cfg.right, self.cfg.monitor);
                     self.cfg = Cfg::load();
                     (self.cfg.mode, self.cfg.right, self.cfg.monitor) = pos; // keep the dock where it is
                     self.loc_err = None;
+                    self.ws = Default::default();
+                    let _ = self.g.load_fonts(&sys::font_files());
+                    i18n::set(&self.cfg.lang, self.cfg.numerals == 1);
                     self.clock();
                     place = true;
                 }
@@ -474,7 +571,7 @@ impl App {
                 Err(e) => unsafe { MessageBoxW(Some(self.hwnd), &HSTRING::from(e), w!("Sidebar Dock"), MB_ICONWARNING); },
             },
             Act::Uninstall => unsafe {
-                if MessageBoxW(Some(self.hwnd), w!("Remove Sidebar Dock from this PC?\n\nYour settings are kept, so reinstalling brings them back. To delete them too, click Reset settings first."), w!("Uninstall Sidebar Dock"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                if MessageBoxW(Some(self.hwnd), &HSTRING::from(t("Remove Sidebar Dock from this PC?\n\nYour settings are kept, so reinstalling brings them back. To delete them too, click Reset settings first.")), &HSTRING::from(t("Uninstall Sidebar Dock")), MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
                     let _ = DestroyWindow(self.hwnd);
                     sys::uninstall();
                     return;
@@ -487,7 +584,8 @@ impl App {
         self.cfg.save();
         if place { self.place() } else { self.draw() }
     }
-    fn popup(&self, items: &[(String, bool)]) -> usize {
+    /// A plain drop-down menu at the pointer: (label, ticked) rows, an empty label for a dividing line. Returns the row number from 1, or 0.
+    pub fn popup(&self, items: &[(String, bool)]) -> usize {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return 0 };
             for (i, (s, on)) in items.iter().enumerate() {
@@ -534,7 +632,7 @@ impl App {
             }
         }
     }
-    fn tree(&self, items: &[Item]) -> usize {
+    pub fn tree(&self, items: &[Item]) -> usize {
         unsafe fn build(items: &[Item]) -> HMENU {
             let m = CreatePopupMenu().unwrap_or_default();
             for (k, it) in items.iter().enumerate() {
@@ -595,12 +693,14 @@ impl App {
     }
     fn menu(&mut self) {
         let m = self.cfg.mode;
-        match self.popup(&[("Pinned to screen edge".into(), m == Mode::Pinned), ("On desktop".into(), m == Mode::Desktop), ("Floating window".into(), m == Mode::Window), (String::new(), false), ("Settings".into(), false), ("Quit Sidebar Dock".into(), false)]) {
+        match self.popup(&[(t("Pinned to screen edge").into(), m == Mode::Pinned), (t("On desktop").into(), m == Mode::Desktop), (t("Floating window").into(), m == Mode::Window), (String::new(), false),
+            (t("Arrange widgets").into(), self.arrange), (t("Settings").into(), false), (t("Quit Sidebar Dock").into(), false)]) {
             1 => self.set_mode(Mode::Pinned),
             2 => self.set_mode(Mode::Desktop),
             3 => self.set_mode(Mode::Window),
-            5 => if !self.settings { self.act(Act::Settings) },
-            6 => self.act(Act::Quit),
+            5 => self.act(Act::Arrange),
+            6 => if !self.settings { self.act(Act::Settings) },
+            7 => self.act(Act::Quit),
             _ => {}
         }
     }
@@ -616,6 +716,40 @@ impl App {
         if p.x - r.left < 40 && free(r.left - 1) { Some((i as i32, false)) } else if r.right - p.x < 40 && free(r.right) { Some((i as i32, true)) } else { None }
     }
 }
+impl App {
+    /// The pointer moved while a widget is held in arrange mode: reorder it, or change its size.
+    fn dragging(&mut self) {
+        let Some(mut d) = self.drag else { return };
+        let (mx, my) = self.mouse;
+        if !d.moved && (mx - d.from.0).hypot(my - d.from.1) > 4.0 { d.moved = true; }
+        if d.moved && d.i < self.cfg.layout.len() {
+            if d.resize {
+                // The size whose shape is nearest to the dragged outline wins.
+                let grow = if self.g.is_rtl() { d.from.0 - mx } else { mx - d.from.0 };
+                let (tw, th) = (d.was.w + grow, d.was.h + my - d.from.1);
+                let kind = self.cfg.layout[d.i].0;
+                let mut best = (f32::MAX, Size::M);
+                for size in [Size::S, Size::M, Size::L] {
+                    let w = if size == Size::S { ui::COLW } else { 2.0 * ui::COLW + ui::GAP };
+                    let score = (w - tw).abs() / ui::COLW + ((KINDS[kind].height)(self, size, w) - th).abs() / 70.0;
+                    if score < best.0 - 0.01 { best = (score, size); }
+                }
+                self.cfg.layout[d.i].1 = best.1;
+            } else if let Some(&(j, _, _)) = self.placed.iter().find(|p| { let x = self.g.mx(p.1.x, p.1.w); p.0 != d.i && mx >= x && mx < x + p.1.w && my >= p.1.y && my < p.1.y + p.1.h }) {
+                let e = self.cfg.layout.remove(d.i);
+                self.cfg.layout.insert(j.min(self.cfg.layout.len()), e);
+                d.i = j.min(self.cfg.layout.len() - 1);
+            }
+        }
+        self.drag = Some(d);
+        self.draw();
+    }
+}
+/// True while Windows is saving power, when animation should rest.
+fn power_saving() -> bool {
+    let mut p = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
+    unsafe { windows::Win32::System::Power::GetSystemPowerStatus(&mut p).is_ok() && p.SystemStatusFlag == 1 }
+}
 fn copy<const N: usize>(to: &mut [u16; N], s: &str) { for (a, b) in to[..N - 1].iter_mut().zip(s.encode_utf16()) { *a = b; } }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -625,6 +759,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
     let xy = |l: LPARAM| ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32);
     let s = a.g.scale;
     match m {
+        WM_TIMER if wp.0 == 3 => a.draw(),
         WM_TIMER => a.tick(),
         WM_NCHITTEST => {
             let (x, y) = xy(lp);
@@ -632,13 +767,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             let _ = GetWindowRect(h, &mut r);
             if a.cfg.mode == Mode::Window && (r.bottom - y) as f32 / s < 7.0 { return LRESULT(HTBOTTOM as isize); }
             let (x, y) = ((x - r.left) as f32 / s, (y - r.top) as f32 / s);
-            return LRESULT(if y < HEAD && a.hit(x, y).is_none() { HTCAPTION } else { HTCLIENT } as isize);
+            // The bar's inner edge resizes it; a floating window resizes from either side.
+            if !a.settings && a.drag.is_none() {
+                let (l, rt, free) = (x < 6.0, x > a.lw() - 6.0, a.cfg.mode == Mode::Window);
+                if l && (free || a.cfg.right) { return LRESULT(HTLEFT as isize); }
+                if rt && (free || !a.cfg.right) { return LRESULT(HTRIGHT as isize); }
+            }
+            return LRESULT(if y < a.head() && a.hit(x, y).is_none() { HTCAPTION } else { HTCLIENT } as isize);
         }
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);
             let new = (x as f32 / s, y as f32 / s);
             if new == a.mouse { return LRESULT(0); }
             a.mouse = new;
+            if a.drag.is_some() { a.dragging(); return LRESULT(0); }
             if !a.tracking {
                 a.tracking = true;
                 let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
@@ -650,12 +792,37 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => { SetCursor(LoadCursorW(None, if a.hover.is_some() { IDC_HAND } else { IDC_ARROW }).ok()); return LRESULT(1); }
         WM_LBUTTONDOWN => {
             let (x, y) = xy(lp);
-            if let Some(z) = a.hit(x as f32 / s, y as f32 / s) { a.act(z); } else if a.confirm.take().is_some() { a.draw(); }
+            let (fx, fy) = (x as f32 / s, y as f32 / s);
+            match a.hit(fx, fy) {
+                Some(Act::Drag(i)) | Some(Act::Resize(i)) => if let Some(&(_, r, _)) = a.placed.iter().find(|p| p.0 == i) {
+                    let resize = a.hit(fx, fy) == Some(Act::Resize(i));
+                    a.drag = Some(Drag { i, resize, from: (fx, fy), grab: (fx - a.g.mx(r.x, r.w), fy - r.y), was: r, moved: false });
+                    SetCapture(h);
+                },
+                Some(z) => a.act(z),
+                None => if a.confirm.take().is_some() { a.draw(); },
+            }
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => if a.drag.take().is_some() { if m == WM_LBUTTONUP { let _ = ReleaseCapture(); } a.cfg.save(); a.hover = a.hit(a.mouse.0, a.mouse.1); a.draw(); },
+        WM_SIZING => {
+            // Dragging the bar's side edge snaps it to one, two, three or four columns.
+            let r = &mut *(lp.0 as *mut RECT);
+            let edge = wp.0 as u32;
+            if edge == WMSZ_LEFT || edge == WMSZ_RIGHT {
+                let w = (r.right - r.left) as f32 / s;
+                let cols = (1..=4usize).min_by(|x, y| (bar_w(*x) - w).abs().total_cmp(&(bar_w(*y) - w).abs())).unwrap_or(2);
+                let pw = (bar_w(cols) * s).round() as i32;
+                if edge == WMSZ_LEFT { r.left = r.right - pw } else { r.right = r.left + pw }
+                a.cfg.cols = cols;
+                a.sizing = true;
+                return LRESULT(1);
+            }
         }
         WM_RBUTTONUP | WM_NCRBUTTONUP => a.menu(),
         WM_MOUSEWHEEL => {
             let d = (wp.0 >> 16) as i16 as f32 / 120.0;
             if a.over_list() { a.scroll -= d * 75.0 } else { a.page_scroll = (a.page_scroll - d * 60.0).clamp(0.0, a.page_max) }
+            a.hover = a.hit(a.mouse.0, a.mouse.1);
             a.draw();
         }
         WM_MOVING => {
@@ -680,8 +847,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             a.snap = false;
             if let Some((i, right)) = a.snap_to.take() { a.cfg.monitor = i; a.cfg.right = right; a.set_mode(Mode::Pinned); }
             else if a.cfg.mode == Mode::Window { a.cfg.x = r.left; a.cfg.y = r.top; a.cfg.h = ((r.bottom - r.top) as f32 / s) as i32; a.cfg.save(); a.draw(); }
+            if a.sizing { a.sizing = false; a.cfg.save(); a.place(); }
         }
-        WM_GETMINMAXINFO => { let i = &mut *(lp.0 as *mut MINMAXINFO); i.ptMinTrackSize.y = (300.0 * s) as i32; }
+        WM_GETMINMAXINFO => { let i = &mut *(lp.0 as *mut MINMAXINFO); i.ptMinTrackSize.y = (300.0 * s) as i32; i.ptMinTrackSize.x = (bar_w(1) * s) as i32; }
         WM_WINDOWPOSCHANGING if a.cfg.mode == Mode::Desktop => {
             let w = &mut *(lp.0 as *mut WINDOWPOS);
             if !w.flags.contains(SWP_NOZORDER) { w.hwndInsertAfter = HWND_BOTTOM; }
@@ -692,7 +860,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if a.cfg.mode == Mode::Window { let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); a.draw(); } else { a.place(); }
         }
         WM_DISPLAYCHANGE => a.place(),
-        WM_SETTINGCHANGE if a.cfg.mode == Mode::Desktop && wp.0 as u32 == SPI_SETWORKAREA.0 => a.place(),
+        WM_SETTINGCHANGE => {
+            // Windows' own light/dark or contrast theme may have changed.
+            let win = (sys::windows_light(), sys::windows_contrast());
+            let changed = win != a.win;
+            a.win = win;
+            if a.cfg.mode == Mode::Desktop && wp.0 as u32 == SPI_SETWORKAREA.0 { a.place() } else if changed { a.draw() }
+        }
         WM_BAR => match wp.0 as u32 {
             ABN_POSCHANGED => a.place(),
             ABN_FULLSCREENAPP => { a.covered = lp.0 != 0; let _ = SetWindowPos(h, Some(if a.covered { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, KEEP); }
@@ -706,10 +880,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_IP => {
             a.public_ip = *Box::from_raw(lp.0 as *mut Option<String>);
             a.ip_busy = false;
-            if a.public_ip.is_none() { a.note = Some(("Could not look up the public IP.".into(), Instant::now())); }
+            if a.public_ip.is_none() { a.note = Some((t("Could not look up the public IP.").into(), Instant::now())); }
             a.draw();
         }
         WM_TEST => a.act(Act::TestNote),
+        WM_DATA => {
+            let (kind, tag, r) = *Box::from_raw(lp.0 as *mut (usize, u32, std::result::Result<Vec<u8>, String>));
+            if kind < KINDS.len() { (KINDS[kind].data)(a, tag, r); a.draw(); }
+        }
         WM_LOC => {
             let r = *Box::from_raw(lp.0 as *mut std::result::Result<(f64, f64), String>);
             a.loc_busy = false;
@@ -729,7 +907,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     a.cfg.save();
                     a.clock();
                     let _ = e;
-                    a.notify(Note { title: "Showing New York City".into(), body: "Location is off. Pick your city in settings.".into(), icon: '\u{E707}', accent: sys::ACCENTS[a.cfg.accent].1 });
+                    a.notify(Note { title: t("Showing New York City").into(), body: t("Location is off. Pick your city in settings.").into(), icon: '\u{E707}', accent: sys::ACCENTS[a.cfg.accent].1 });
                 }
                 Err(e) => a.loc_err = Some(e),
             }
@@ -766,7 +944,12 @@ unsafe extern "system" fn toast_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
 fn shot(a: &[String]) -> Result<()> {
     let mut app = App::new()?;
     let g = |i: usize| a.get(i).map(String::as_str).unwrap_or("");
-    app.cfg = Cfg { look: if g(1) == "desk" { Look::Frosted } else { Look::Solid }, show: [true; 7], place: "Lahore".into(), cc: "PK".into(), lat: 31.5204, lon: 74.3587, ..Cfg::default() };
+    app.demo = true;
+    app.cfg = Cfg { look: if g(1) == "desk" { Look::Frosted } else { Look::Solid }, lang: "en".into(), place: "Lahore".into(), cc: "PK".into(), lat: 31.5204, lon: 74.3587, ..Cfg::default() };
+    app.cfg.layout.insert(0, (widgets::PRAYER, Size::M));
+    // A settings file can be given to try any layout, theme or language: only the lines in it are changed.
+    if let Ok(text) = std::fs::read_to_string(g(6)) { app.cfg.apply(&text); }
+    let ticks: usize = g(7).parse().unwrap_or(20);
     app.d.by_mem = true;
     app.cfg.mode = match g(1) { "desk" => Mode::Desktop, "window" => Mode::Window, _ => Mode::Pinned };
     let h: i32 = g(2).parse().unwrap_or(1032);
@@ -774,22 +957,24 @@ fn shot(a: &[String]) -> Result<()> {
     app.settings = g(4) == "settings";
     app.clock();
     let scale: f32 = g(5).parse().unwrap_or(1.0);
-    for _ in 0..20 {
+    for k in 0..ticks {
         app.d.tick(false, true);
+        for kind in app.cfg.layout.iter().map(|e| e.0).collect::<Vec<_>>() { (KINDS[kind].tick)(&mut app); }
         const KNOWN: [&str; 13] = ["chrome.exe", "msedge.exe", "msedgewebview2.exe", "firefox.exe", "explorer.exe", "svchost.exe", "dwm.exe", "memory compression", "system", "searchhost.exe", "startmenuexperiencehost.exe", "taskmgr.exe", "textinputhost.exe"];
         app.d.groups.retain(|g| KNOWN.contains(&g.name.to_lowercase().as_str()));
         app.d.ip = "192.168.1.10".into();
-        app.render((WIDTH * scale) as i32, (h as f32 * scale) as i32, scale);
-        if g(4) == "note" && app.g.begin((WIDTH * scale) as i32, (h as f32 * scale) as i32, scale).is_ok() {
+        let width = app.lw();
+        app.render((width * scale) as i32, (h as f32 * scale) as i32, scale);
+        if g(4) == "note" && app.g.begin((width * scale) as i32, (h as f32 * scale) as i32, scale).is_ok() {
             // Store screenshot: the dock with a prayer reminder sliding over its bottom.
             app.paint(h as f32);
             let note = Note { title: "Asr in 5 minutes".into(), body: format!("Azan at {} PM, Lahore.", prayer::clock(app.prayers[3])), icon: '\u{EA8F}', accent: 0xFF4F9EF5 };
-            unsafe { app.g.rt.SetTransform(&windows_numerics::Matrix3x2::translation(0.0, h as f32 - TOAST_H)); }
-            app.paint_toast(&note, TOAST_H, 1.0, 0.62);
-            unsafe { app.g.rt.SetTransform(&windows_numerics::Matrix3x2::identity()); }
+            app.g.set_shift(0.0, h as f32 - TOAST_H);
+            app.paint_toast(&note, width, TOAST_H, 1.0, 0.62);
+            app.g.set_shift(0.0, 0.0);
             app.g.end();
         }
-        unsafe { Sleep(1000); }
+        if k + 1 < ticks { unsafe { Sleep(1000); } }
     }
     let (w, h) = (app.g.w, app.g.h);
     let n = (w * h * 4) as usize;
@@ -842,7 +1027,8 @@ fn main() -> Result<()> {
             Some("--wait") => Sleep(800), // started by the copy that just installed us
             _ => {}
         }
-        let _one = CreateMutexW(None, true, w!("Local\\SidebarDock"))?;
+        // DOCK_TEST lets a second copy run beside the installed one while a change is being tried out.
+        let _one = CreateMutexW(None, true, if std::env::var_os("DOCK_TEST").is_some() { w!("Local\\SidebarDockTest") } else { w!("Local\\SidebarDock") })?;
         if GetLastError() == ERROR_ALREADY_EXISTS { return Ok(()); }
         // Upgrading from Gads, the old name: close it, and move its install over to the new name.
         if let Ok(h) = FindWindowW(w!("GadsDock"), None) { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); Sleep(800); }
@@ -876,7 +1062,7 @@ fn main() -> Result<()> {
 }
 
 /// Opens a web page in the default browser.
-fn open_url(url: &str) {
+pub fn open_url(url: &str) {
     let u: Vec<u16> = url.encode_utf16().chain([0]).collect();
     unsafe { let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL); }
 }

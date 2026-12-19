@@ -140,7 +140,11 @@ fn sample(lang: &str) -> String {
     let name = crate::i18n::LANGS.iter().find(|l| l.0 == lang).map_or("", |l| l.1);
     tf("{0} {1}", &[name, &n("5:05")])
 }
-fn use_font(a: &mut App, family: &str) { a.cfg.kv.insert(format!("font.{}", a.cfg.lang), family.to_string()); }
+fn use_font(a: &mut App, family: &str) {
+    a.cfg.kv.insert(format!("font.{}", a.cfg.lang), family.to_string());
+    // The pop-ups keep the style they were last given; without this they would go on in the font just replaced.
+    picker::set_style(&a.th, family, crate::i18n::rtl());
+}
 /// A family too large to download: say so, and offer the Windows fonts for the language instead.
 fn too_large(a: &mut App, family: &str) {
     let have: Vec<(&str, &str)> = windows_fonts(&a.cfg.lang).into_iter().filter(|f| a.g.has_system(f.0)).collect();
@@ -166,9 +170,11 @@ fn css_url(family: &str, weights: &str) -> String { format!("https://fonts.googl
 /// Fetches the regular and semibold files of a Google font into `dir`.
 fn download(family: &str, dir: &std::path::Path) -> Result<(), Fail> {
     let css = |w: &str| net::get(&css_url(family, w), &[]).map(|b| parse_css(&String::from_utf8_lossy(&b)));
-    // Google answers with the weights it has among those asked for, and with an error when it has none of them.
-    let mut faces = css("400;600").unwrap_or_default();
-    if faces.is_empty() { faces = css("100;200;300;400;500;600;700;800;900").map_err(fail)?; }
+    // Google answers with the weights it has among those asked for, and with an error (400) when it has none of them.
+    // Only that answer is worth a second request; when the connection itself failed, asking again would only double
+    // the wait and send the name twice.
+    let first = css("400;600");
+    let faces = if ask_again(&first) { css("100;200;300;400;500;600;700;800;900").map_err(fail)? } else { first.map_err(fail)? };
     let pick = weights(&faces);
     if pick.is_empty() { return Err(Fail::Other); }
     std::fs::create_dir_all(dir).map_err(|_| Fail::Other)?;
@@ -180,12 +186,24 @@ fn download(family: &str, dir: &std::path::Path) -> Result<(), Fail> {
         let Some(ext) = font_ext(&body) else { out = Err(Fail::Other); break };
         let path = dir.join(format!("{}-{wt}.{ext}", file_stem(family)));
         let part = path.with_extension("part");
-        if std::fs::write(&part, &body).is_err() { out = Err(Fail::Other); break; }
+        if std::fs::write(&part, &body).is_err() { let _ = std::fs::remove_file(&part); out = Err(Fail::Other); break; }
         done.push((part, path));
     }
-    if out.is_ok() && done.iter().all(|(part, path)| std::fs::rename(part, path).is_ok()) { return Ok(()); }
+    if out.is_ok() {
+        // Rename one by one; if a later rename fails, the files already renamed are taken away again so the family
+        // is never left with one weight of two.
+        let mut moved = 0;
+        while moved < done.len() && std::fs::rename(&done[moved].0, &done[moved].1).is_ok() { moved += 1; }
+        if moved == done.len() { return Ok(()); }
+        for (_, path) in &done[..moved] { let _ = std::fs::remove_file(path); }
+    }
     for (part, _) in &done { let _ = std::fs::remove_file(part); }
     out.and(Err(Fail::Other))
+}
+/// True when the first css2 request should be followed by one for every weight: Google had none of 400 and 600 (an
+/// empty or error answer from the server), not when the connection failed or the reply was too large.
+fn ask_again(first: &Result<Vec<(u32, String)>, String>) -> bool {
+    match first { Ok(f) => f.is_empty(), Err(e) => e.starts_with("The server answered") }
 }
 /// Reads Google's css2 reply: the weight and address of each upright face, from fonts.gstatic.com only.
 fn parse_css(css: &str) -> Vec<(u32, String)> {
@@ -264,6 +282,14 @@ mod tests {
         assert_eq!(w.iter().map(|f| f.0).collect::<Vec<_>>(), vec![400, 600]);
         // The same address twice is fetched once.
         assert_eq!(parse_css("@font-face{src:url(https://fonts.gstatic.com/a.ttf)}@font-face{font-weight:600;src:url(https://fonts.gstatic.com/a.ttf)}").len(), 1);
+    }
+    #[test]
+    fn asks_again_only_when_google_lacks_the_weights() {
+        assert!(ask_again(&Ok(vec![])));
+        assert!(ask_again(&Err("The server answered with error 400".into())));
+        assert!(!ask_again(&Ok(vec![(400, "https://fonts.gstatic.com/a.ttf".into())])));
+        assert!(!ask_again(&Err("Could not reach the server (offline)".into())));
+        assert!(!ask_again(&Err(TOO_LARGE.into())));
     }
     #[test]
     fn picks_weights() {

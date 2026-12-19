@@ -42,33 +42,35 @@ pub const MAX_TEXT: usize = 4000;
 #[derive(Clone)]
 struct Look {
     card: Argb, edge: Argb, field: Argb, field_edge: Argb, ink: Argb, ink2: Argb, dim: Argb, accent: Argb, on_accent: Argb,
-    hc: bool, round: bool, family: String, rtl: Option<bool>,
+    hc: bool, round: bool, family: String,
 }
 impl Look {
     /// The dark theme, used until the dock calls `set_style`.
     fn dark() -> Look {
         Look { card: 0xFF1B2129, edge: 0xFF3A4450, field: 0xFF12171D, field_edge: 0xFF333C47, ink: 0xFFF3F6F9, ink2: 0xFFA9B4C1, dim: 0xFF8D99A8,
-            accent: 0xFF4F9EF5, on_accent: 0xFF08121F, hc: false, round: true, family: "Geist".into(), rtl: None }
+            accent: 0xFF4F9EF5, on_accent: 0xFF08121F, hc: false, round: true, family: "Geist".into() }
     }
-    fn from(th: &Theme, family: &str, rtl: bool) -> Look {
-        let (family, rtl) = (family.to_string(), Some(rtl));
+    fn from(th: &Theme, family: &str) -> Look {
+        let family = family.to_string();
         if th.hc {
-            return Look { card: 0xFF000000, edge: !0, field: 0xFF000000, field_edge: !0, ink: !0, ink2: !0, dim: !0, accent: th.accent, on_accent: th.on_accent, hc: true, round: false, family, rtl };
+            return Look { card: 0xFF000000, edge: !0, field: 0xFF000000, field_edge: !0, ink: !0, ink2: !0, dim: !0, accent: th.accent, on_accent: th.on_accent, hc: true, round: false, family };
         }
         if th.light {
-            return Look { card: 0xFFFFFFFF, edge: 0xFFCDD4DC, field: 0xFFF2F4F7, field_edge: 0xFFD6DCE3, ink: th.ink, ink2: th.ink2, dim: th.dim, accent: th.accent, on_accent: th.on_accent, hc: false, round: !th.flat, family, rtl };
+            return Look { card: 0xFFFFFFFF, edge: 0xFFCDD4DC, field: 0xFFF2F4F7, field_edge: 0xFFD6DCE3, ink: th.ink, ink2: th.ink2, dim: th.dim, accent: th.accent, on_accent: th.on_accent, hc: false, round: !th.flat, family };
         }
-        Look { accent: th.accent, on_accent: th.on_accent, round: !th.flat, family, rtl, ..Look::dark() }
+        Look { ink: th.ink, ink2: th.ink2, dim: th.dim, accent: th.accent, on_accent: th.on_accent, round: !th.flat, family, ..Look::dark() }
     }
     /// The highlight behind the row under the pointer or the keyboard.
     fn row(&self) -> Argb { if self.hc { 0xFF3A3A3A } else { mix(self.card, self.ink, 0.09) } }
 }
 static STYLE: Mutex<Option<Look>> = Mutex::new(None);
 
-/// Tells the pop-ups how the dock looks: its theme, typeface, and whether the language reads right to left.
-/// Until this is called they use the dark theme, Geist, and the reading direction of the current language.
+/// Tells the pop-ups how the dock looks: its theme and typeface. Until this is called they use the dark theme and Geist.
+/// The reading direction always follows the current language (`i18n::rtl()`, which the dock mirrors itself by), so
+/// `rtl` is not kept: a style set before the user switched from Urdu to English must not leave the pop-ups mirrored.
 pub fn set_style(th: &Theme, family: &str, rtl: bool) {
-    if let Ok(mut s) = STYLE.lock() { *s = Some(Look::from(th, family, rtl)); }
+    let _ = rtl;
+    if let Ok(mut s) = STYLE.lock() { *s = Some(Look::from(th, family)); }
 }
 fn look() -> Look { STYLE.lock().ok().and_then(|s| s.clone()).unwrap_or_else(Look::dark) }
 
@@ -424,7 +426,7 @@ fn run(owner: HWND, kind: Kind, title: &str, search: &str, text: &str) -> Done {
         while at.elapsed().as_millis() < 400 && unsafe { GetForegroundWindow() }.0 as isize != h { std::thread::sleep(std::time::Duration::from_millis(10)); }
     }
     let lk = look();
-    let rtl = lk.rtl.unwrap_or_else(crate::i18n::rtl);
+    let rtl = crate::i18n::rtl();
     let Ok(mut g) = Gfx::new() else { return Done::Cancel };
     g.set_family(&lk.family);
     let needs_own = lk.family != "Geist" || matches!(&kind, Kind::Pick(l) if l.faces.iter().any(|f| !f.is_empty()));
@@ -468,21 +470,31 @@ fn run(owner: HWND, kind: Kind, title: &str, search: &str, text: &str) -> Done {
 
         // The text box uses a Windows font: GDI cannot reach the typeface inside the program. A downloaded font is
         // lent to GDI for this process only while the pop-up is open.
-        let face = if lk.family == "Geist" {
-            if p.g.has_system("Segoe UI Variable Text") { "Segoe UI Variable Text".to_string() } else { "Segoe UI".to_string() }
-        } else {
+        let windows_face = if p.g.has_system("Segoe UI Variable Text") { "Segoe UI Variable Text" } else { "Segoe UI" };
+        let face = if lk.family == "Geist" { windows_face.to_string() } else {
             if !p.g.has_system(&lk.family) {
                 for f in crate::sys::font_files() { let h = HSTRING::from(f.as_os_str()); if AddFontResourceExW(&h, FR_PRIVATE, None) > 0 { p.fonts.push(h); } }
             }
             lk.family.clone()
         };
-        p.font = CreateFontW(-((13.0 * s).round() as i32), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, &HSTRING::from(face));
-        let dc = GetDC(Some(hwnd));
-        let old = SelectObject(dc, p.font.into());
-        let mut tm = TEXTMETRICW::default();
-        if GetTextMetricsW(dc, &mut tm).as_bool() && tm.tmHeight > 0 { p.line_h = tm.tmHeight as f32 / s; }
-        SelectObject(dc, old);
-        ReleaseDC(Some(hwnd), dc);
+        let make = |face: &str| CreateFontW(-((13.0 * s).round() as i32), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, &HSTRING::from(face));
+        let measure = |font: HFONT| {
+            let dc = GetDC(Some(hwnd));
+            let old = SelectObject(dc, font.into());
+            let mut tm = TEXTMETRICW::default();
+            let h = if GetTextMetricsW(dc, &mut tm).as_bool() && tm.tmHeight > 0 { Some(tm.tmHeight as f32 / s) } else { None };
+            SelectObject(dc, old);
+            ReleaseDC(Some(hwnd), dc);
+            h
+        };
+        p.font = make(&face);
+        p.line_h = measure(p.font).unwrap_or(18.0);
+        // A very tall typeface (some Nastaliq fonts) would not fit the 34-unit search box; type in the Windows face then.
+        if p.line_h > 33.0 && face != windows_face {
+            let _ = DeleteObject(p.font.into());
+            p.font = make(windows_face);
+            p.line_h = measure(p.font).unwrap_or(18.0).min(33.0);
+        }
 
         let mut style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(if multiline { (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 } else { ES_AUTOHSCROLL as u32 });
         if rtl { style |= WINDOW_STYLE(ES_RIGHT as u32); }
